@@ -15,7 +15,7 @@
 ## 待人工處理
 - [ ] 開發機：專案在 iCloud 同步的 Desktop，會干擾 `.venv`（見 T-11 紀錄）。建議移到非同步資料夾，並升級 uv（目前 0.6.8）
 - [ ] 準備 NVIDIA 生成主機或雲端 GPU（RTX 4090 等級），供 `[CUDA]` 任務驗證
-- [ ] T-14：錄製真人 fixtures（記錄當事人同意）
+- [ ] T-14：錄製真人 fixtures。工具已完成：照 `fixtures/README.md` 取得同意書，執行 `tools/record_fixture.py`
 - [ ] 主題美術：自創隊伍、背景圖、疊加框
 
 ## 待人工決定
@@ -30,6 +30,17 @@
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 
 ---
+
+## 2026-12-06  T-14 [HUMAN] 真人錄影 fixtures（工具部分）  [~]
+- 做了什麼：
+  - `tools/record_fixture.py`：SPEC 5 的 4 個情境，含說明與建議長度（`--list` 可列出）。安全機制：
+    - 沒有 `--consent-ref`（同意書編號，不放姓名）和 `--confirm-consent` 就拒絕錄影；
+    - 輸出路徑在 repo 內但沒被 git 忽略時拒絕寫入（用 `git check-ignore`）。
+  - 輸出 `<scenario>_<時間>.mp4`（不鏡像的原始畫面）+ `.json`（設定、實測 fps、同意書編號、備註），並在 `fixtures/real/README.md`（本機紀錄，不進 git）追加一列。實測 fps 和設定差超過 10% 時會警告。`--preview` 開鏡像預覽與倒數，按 q 停止。`--source` 也可以給影片檔（測試用）。
+  - `fixtures/README.md`（進 git）：錄影步驟、4 段影片規格、同意書範本（需法務調整）。
+  - 順手修正：`WebcamSource` 的預設 `capture_factory` 改成呼叫時才取 `cv2.VideoCapture`，方便測試替換。
+- 驗收：工具測試用合成影片當來源：幀數 60、時間戳、metadata、紀錄追加（表頭只寫一次）都正確；缺同意參數時不寫任何檔案；repo 內未忽略的路徑被拒、`fixtures/real/` 與 repo 外允許；相機打不開時回報清楚錯誤。`make check` 128 passed、1 skipped。
+- **請人工處理**：照 `fixtures/README.md` 取得同意書，錄 4 段影片到 `fixtures/real/`，然後跑 `uv run pytest -m slow tests/test_vision.py`（T-12 真人驗證）。
 
 ## 2026-12-06  T-13 手勢  [x]
 - 做了什麼：`core/gestures.py`：`GestureDetector`、`RaiseHand(track_id, timestamp_ms, side)`、`TakePhoto`。

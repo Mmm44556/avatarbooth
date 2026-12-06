@@ -45,7 +45,7 @@
 - 做什麼：SPEC 4.3。
 - 驗收：用合成 landmark 序列：舉手 0.8 s 觸發一次、0.5 s 不觸發、冷卻時間內不重複觸發、兩人同時舉手各自觸發。
 
-### [ ] T-14 [HUMAN] 真人錄影 fixtures
+### [~] T-14 [HUMAN] 真人錄影 fixtures
 - deps：T-10
 - 做什麼：`tools/record_fixture.py`。人工錄 SPEC 5 的 4 段影片，放 `fixtures/real/`，README 記錄拍攝條件與當事人同意。
 - 驗收：`[HUMAN]` 影片存在。loop 只負責寫好工具並在 PROGRESS 請人工錄製。

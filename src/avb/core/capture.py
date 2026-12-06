@@ -196,11 +196,11 @@ class WebcamSource(_SourceBase):
         manual_exposure: bool = False,
         exposure: float | None = None,
         white_balance: int | None = None,
-        capture_factory: Callable[[int], Any] = cv2.VideoCapture,
+        capture_factory: Callable[[int], Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.index = index
-        self._cap = capture_factory(index)
+        self._cap = (capture_factory or cv2.VideoCapture)(index)
         if self._cap is None or not self._cap.isOpened():
             raise CaptureError(f"cannot open camera {index}: {_camera_hint()}")
         if width:
