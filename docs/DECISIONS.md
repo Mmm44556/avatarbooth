@@ -47,6 +47,12 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - Pose Landmarker（lite / full / heavy）、Image Segmenter（selfie multiclass 256、selfie segmenter）、Face Landmarker：Hugging Face `litert-community/MediaPipe-*` 模型卡標示 Apache-2.0，上游 Google model card PDF 附在同一 repo。loop 依此在 manifest 標記 `approved = true`。若人工審查有不同意見，把該條目改回 `false` 即可，check_licenses 會阻止預設設定引用它。
 - 固定使用帶版本號的下載網址（`.../float16/1/...`）並鎖 sha256。
 
+## D-13 Vision 介面細節（T-12）
+- `Person.missed_frames`：離場遲滯期間（最多 29 幀）仍回報該人，bbox 用預測位置、landmark 用最後一次看到的。下游（手勢、拍照）應忽略 `missed_frames > 0` 的人；狀態機可以把他們算成「仍在場」。
+- Track ID 在通過進場遲滯時才分配（從 1 起連號），tentative 的 track 不佔 ID。
+- 互動區用 bbox 中心判斷；`person_mask` 在互動區矩形外歸零，避免背景路人進入合成。
+- 預設模型：`mp-pose-full`、`mp-selfie-multiclass`；Face Landmarker 預設關閉（`vision.face_landmarks`）。
+
 ---
 
 ## 授權表
@@ -57,7 +63,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | numpy, scipy | 影像處理 | BSD | ✅ |
 | opencv-contrib-python | 影像處理、光流、影片讀寫、相機 | Apache-2.0（wheel 內含 FFmpeg 動態函式庫，LGPL-2.1，未修改、動態連結） | ✅（FFmpeg 條款見 PROGRESS 待人工決定） |
 | MediaPipe 模型權重（pose / segmenter / face） | 姿態、分割、臉部 landmark | Apache-2.0（HF 模型卡，見 D-12） | ✅ |
-| mediapipe（Python 套件） | 推論 | Apache-2.0 | T-12 確認 |
+| mediapipe（Python 套件，1.3.0） | 推論 | Apache-2.0 | ✅（間接依賴 matplotlib、Pillow〔MIT-CMU〕、sounddevice 等皆寬鬆授權） |
 | pyzmq | 生成伺服器通訊 | BSD（libzmq 為 MPL-2.0） | T-21 確認 |
 | StreamDiffusion | 即時生成管線 | Apache-2.0 | ✅（使用分支時需另確認） |
 | StreamDiffusionV2 | 實驗 | Apache-2.0（HF 模型卡標示） | T-35 確認 |

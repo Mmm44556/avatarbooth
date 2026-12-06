@@ -25,6 +25,7 @@ allow = [
   "Unlicense", "The Unlicense (Unlicense)",
   "CC0-1.0", "CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
   "HPND", "Historical Permission Notice and Disclaimer (HPND)",
+  "MIT-CMU",                     # Pillow (HPND-style permissive)
 ]
 
 # Extra licenses acceptable only for model weights (commercial use permitted;

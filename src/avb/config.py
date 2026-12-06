@@ -43,8 +43,12 @@ class VisionConfig:
     exit_frames: int = 30
     # Interaction zone, normalized (x0, y0, x1, y1) in camera coordinates.
     interaction_zone: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
-    mask_ema: float = 0.6
+    mask_ema: float = 0.6  # weight of the newest frame in the mask EMA
     face_landmarks: bool = False
+    # Model ids from models/manifest.toml (must be approved; see tools/check_licenses.py)
+    pose_model: str = "mp-pose-full"
+    seg_model: str = "mp-selfie-multiclass"
+    face_model: str = "mp-face-landmarker"
 
 
 @dataclass
@@ -126,8 +130,8 @@ class AppConfig:
             raise ConfigError(f"gen.transport must be 'jpeg' or 'raw', got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):
             raise ConfigError(f"photo.share_mode invalid: {self.photo.share_mode!r}")
-        if not 0.0 <= self.vision.mask_ema <= 1.0:
-            raise ConfigError("vision.mask_ema must be within [0, 1]")
+        if not 0.0 < self.vision.mask_ema <= 1.0:
+            raise ConfigError("vision.mask_ema must be within (0, 1]")
         x0, y0, x1, y1 = self.vision.interaction_zone
         if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
             raise ConfigError(f"vision.interaction_zone invalid: {self.vision.interaction_zone}")

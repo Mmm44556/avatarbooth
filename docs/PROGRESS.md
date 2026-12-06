@@ -23,10 +23,31 @@
 - D-06 基底模型與 LoRA（T-30 完成比較表後）
 - D-09 拍照分享方式
 
+## 待人工確認（[HUMAN]）
+- T-12：真人 fixture 上的 MediaPipe 推論（等 T-14）
+
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 
 ---
+
+## 2026-12-06  T-12 Vision：姿態、分割、人物追蹤  [~]
+- 做了什麼：
+  - `core/types.py`：SPEC 3 的資料結構。`Person` 多一個 `missed_frames` 欄位，見 D-13。
+  - `core/tracking.py`：`PersonTracker`。成本 = (1 − IoU) + 中心距離 / 預測框對角線；用等速度預測；在合法配對中最佳指派（人多時改用貪婪法）。進場要連續 5 幀，離場要連續 30 幀；正在 coasting 的 track 成本多加 `coast_penalty` 0.3。
+  - `core/filters.py`：`MaskSmoother`，依序做灰階開運算、閉運算，再做 EMA（`mask_ema` = 最新一幀的權重）。
+  - `core/vision.py`：`Vision`。MediaPipe Pose（VIDEO 模式、num_poses=3）、Image Segmenter（multiclass：person = 1 − background）、可選 Face Landmarker（依鼻子距離把臉配給人）。互動區用 bbox 中心過濾，互動區外的遮罩歸零。三個模型都包在 Protocol 後面，測試可以換成假的；`mediapipe` 延遲 import。
+  - `core/models.py`：用 manifest id 找到權重檔，找不到時提示執行 fetch_models。
+  - config 加 `vision.pose_model` / `seg_model` / `face_model`（manifest id，check_licenses 會確認已核准）；`Makefile` 加 `make models`。
+- 依賴：`mediapipe` 1.3.0（Apache-2.0）。新增的間接依賴中，Pillow 是 `MIT-CMU`（HPND 類寬鬆授權），已加入允許清單；其餘都在允許清單內（29 個套件通過）。API 實測：1.x 已沒有 `mp.solutions`，只用 `mediapipe.tasks.python.vision`；confidence mask 是 `(H, W, 1) float32`。
+- 量測數字（Mac M4 CPU，640×360）：Pose full 約 6.7 ms/幀、selfie multiclass 約 16 ms/幀（中位數）。
+- 驗收：
+  - 追蹤：合成 fixture 的 bbox 序列加抖動、去掉被遮住大半的人，crossing 與 three_people 各 3 個 seed 都沒有換 ID、每人只用一個 ID。另加一組更難的「同深度、同大小的兩人穿過彼此，重疊期間只偵測到前面那人」，5 種速度 / 遮擋長度 / 雜訊組合 × 20 seeds 全過。遲滯：第 5 幀才回報、中斷就重新計數、第 30 次連續漏偵測才移除。
+  - 遮罩：雜訊遮罩（高斯 σ=0.2 + 5% 翻轉）的逐幀變化降低 94%（crossing），與真值的誤差也下降。
+  - `[HUMAN]` 真人 fixture 測試已寫好，有 `fixtures/real/*.mp4` 時才會跑（目前略過）。MediaPipe 實際推論在合成影片上執行無誤（slow 測試）。
+  - `make check` 106 passed、1 skipped（真人 fixture）。
+- 問題與處理：fixture 的 crossing 情境兩人深度不同，太容易，連沒有速度預測的追蹤器都會過，鑑別力不夠，所以另加同深度的困難情境。第一版在困難情境有 3/10 seed 換 ID。逐幀追查後發現是單幀誤配：重疊時唯一的偵測被配給被遮住那人的 coasting 預測（雜訊讓速度高估、預測飄移）。加上 coast penalty 後 0/50 失敗。一度加過的「重疊時凍結速度」經 ablation 證實沒有幫助，已移除。
+- 下一輪注意事項：T-13 手勢應忽略 `missed_frames > 0` 的人（landmark 是舊的）。待確認：`[HUMAN]` T-14 錄好真人影片後跑 `uv run pytest -m slow tests/test_vision.py`。
 
 ## 2026-12-06  T-11 合成 fixtures 產生器  [x]
 - 做了什麼：`tools/make_synthetic_fixtures.py`（`make fixtures`）。4 個情境：`enter_exit`（進場、停留、離場）、`crossing`（兩人交錯，近的遮住遠的）、`approach`（走近鏡頭直到被畫面切到再退回）、`three_people`（三人先後進場、交錯、一人離開）。640×360、30 fps。每個情境輸出：

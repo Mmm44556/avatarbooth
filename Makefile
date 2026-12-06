@@ -1,4 +1,4 @@
-.PHONY: check lint format test test-fast test-cuda licenses bench fixtures venv-fix
+.PHONY: check lint format test test-fast test-cuda licenses bench fixtures models venv-fix
 
 check: venv-fix lint licenses test
 
@@ -26,6 +26,9 @@ test-cuda:
 
 licenses:
 	uv run python tools/check_licenses.py
+
+models: venv-fix
+	uv run python tools/fetch_models.py
 
 fixtures: venv-fix
 	uv run python tools/make_synthetic_fixtures.py
