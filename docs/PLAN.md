@@ -52,7 +52,7 @@
 
 ## M2 生成介面（Mac 可完成）
 
-### [ ] T-20 Generator 介面與 Passthrough
+### [x] T-20 Generator 介面與 Passthrough
 - deps：T-01
 - 做什麼：SPEC 4.5 介面、`PassthroughGenerator`（卡通化 + 主題調色 + 可設定延遲）。
 - 驗收：輸入輸出尺寸一致；同輸入同參數輸出確定（可重現）；模擬延遲設定生效（誤差 < 5 ms）。

@@ -31,6 +31,15 @@
 
 ---
 
+## 2026-12-06  T-20 Generator 介面與 Passthrough  [x]
+- 做了什麼：
+  - `gen/base.py`：`Generator` Protocol（load_theme / generate / warmup / health / close）、`GenerationError`、`ThemeParams`（prompt、negative_prompt〔預設含 logo/text/watermark/brand〕、strength、guidance_scale、seed、steps、lora、controlnets、tint、tint_strength、params_version、extra）。`ThemeParams` 放在 gen 層，因為 gen 不能 import booth，見 D-15。
+  - `gen/passthrough.py`：`PassthroughGenerator`。卡通化（bilateral + posterize + 自適應閾值黑邊）→ 依 `strength` 與原圖混合（模擬 img2img；strength=0 時輸出 = 輸入）→ 依 `tint` 做保留亮度的調色。完全確定性。模擬延遲用 sleep 到剩 2 ms 再 busy-wait 補足；load_theme 是原子交換，換主題不中斷。
+  - `gen/factory.py`：`create_generator("passthrough" | "streamdiffusion" | "remote://...")`。後兩者目前丟 NotImplementedError，指向 T-31 / T-21。
+- 量測數字（Mac M4）：Passthrough 處理 512×512 約 4.5 ms/幀、896×512 約 7.8 ms/幀（中位數，不含模擬延遲）。
+- 驗收：各種尺寸（含奇數、8×8）輸出尺寸 = 輸入；同輸入同參數輸出 bit-exact（同一實例重複、不同實例都一樣），參數不同則輸出不同；延遲 10 / 33 / 60 ms 各 5 次，實測與 `latency_ms` 誤差都 < 5 ms；處理時間超過延遲時不會再加延遲。`make check` 142 passed、1 skipped。
+- 下一輪注意事項：T-21 伺服器要傳 `ThemeParams`（frozen dataclass，可以序列化成 dict）。
+
 ## 2026-12-06  T-14 [HUMAN] 真人錄影 fixtures（工具部分）  [~]
 - 做了什麼：
   - `tools/record_fixture.py`：SPEC 5 的 4 個情境，含說明與建議長度（`--list` 可列出）。安全機制：

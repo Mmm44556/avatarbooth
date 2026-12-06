@@ -58,6 +58,10 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 冷卻中完成的動作作廢，不在冷卻結束後補觸發，避免一直舉著手意外觸發第二次。
 - `side` 是當事人的解剖學左右（landmark 15 = 左手），不受畫面鏡像影響；UI 要對應「畫面上的左右」時由 booth 層轉換。
 
+## D-15 生成介面細節（T-20）
+- `ThemeParams` 定義在 `gen/base.py`（gen 不能 import booth），是不可變的 frozen dataclass。換主題時換掉整個物件（原子交換），後端不會讀到改一半的參數。主題系統（T-40）負責把 `theme.toml` 轉成 `ThemeParams`。
+- `strength` 在所有後端都代表 img2img 強度（0 = 不變、1 = 完全重畫）；Passthrough 用它混合原圖與卡通化結果，讓 Mac 上也能預覽主題強度的效果。
+
 ---
 
 ## 授權表

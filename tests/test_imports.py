@@ -7,7 +7,19 @@ import subprocess
 import sys
 
 FORBIDDEN = ("torch", "streamdiffusion", "tensorrt", "diffusers", "transformers")
-MODULES = ("avb", "avb.core", "avb.gen", "avb.booth", "avb.config", "avb.cli", "avb.server_cli")
+MODULES = (
+    "avb",
+    "avb.core",
+    "avb.gen",
+    "avb.booth",
+    "avb.config",
+    "avb.cli",
+    "avb.server_cli",
+    "avb.gen.base",
+    "avb.gen.passthrough",
+    "avb.gen.factory",
+    "avb.core.vision",
+)
 
 
 def test_import_avb_does_not_import_torch() -> None:
