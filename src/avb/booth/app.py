@@ -17,10 +17,12 @@ in memory (``last_capture``) until the photo module (T-60) stores it with consen
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import dataclasses
 import json
 import queue
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -41,19 +43,96 @@ from avb.booth.upscale import Upscaler
 from avb.core.types import GenRequest, GenResult, VisionResult
 from avb.gen.base import GenerationError, Generator
 
+RSS_EVERY = 30
 ACTIVE = (State.LIVE, State.CONSENT, State.COUNTDOWN, State.CAPTURE, State.SHARE)
 _STOP = object()
+STALL_TICK_S = 0.5
+IDLE_PROBE_S = 2.0
+
+
+def rss_mb() -> float:
+    """Resident memory of this process in MB (includes freed-but-reusable pages on macOS)."""
+    import psutil
+
+    return round(psutil.Process().memory_info().rss / 2**20, 1)
+
+
+def _mac_footprint() -> float | None:
+    """macOS ``phys_footprint`` (what Activity Monitor calls Memory), via task_info."""
+    import ctypes
+    import ctypes.util
+
+    names = [
+        "resident_size",
+        "resident_size_peak",
+        "device",
+        "device_peak",
+        "internal",
+        "internal_peak",
+        "external",
+        "external_peak",
+        "reusable",
+        "reusable_peak",
+        "purgeable_volatile_pmap",
+        "purgeable_volatile_resident",
+        "purgeable_volatile_virtual",
+        "compressed",
+        "compressed_peak",
+        "compressed_lifetime",
+        "phys_footprint",
+    ]
+
+    class TaskVMInfo(ctypes.Structure):
+        _fields_ = [  # noqa: RUF012 - ctypes layout
+            ("virtual_size", ctypes.c_uint64),
+            ("region_count", ctypes.c_int32),
+            ("page_size", ctypes.c_int32),
+            *[(n, ctypes.c_uint64) for n in names],
+        ]
+
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c"))
+        task = ctypes.c_uint.in_dll(libc, "mach_task_self_")
+        info = TaskVMInfo()
+        count = ctypes.c_uint(ctypes.sizeof(info) // 4)
+        if libc.task_info(task, 22, ctypes.byref(info), ctypes.byref(count)) != 0:  # TASK_VM_INFO
+            return None
+        return round(info.phys_footprint / 2**20, 1)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def mem_mb() -> float:
+    """Memory this process really holds, in MB: the leak-watch metric (T-81, D-30).
+
+    RSS is misleading on macOS: freed malloc pages are marked reusable (MADV_FREE) and stay
+    counted as resident until the system needs them, so RSS climbs for many minutes with
+    no leak. macOS: ``phys_footprint``; Windows: private bytes; Linux: RSS.
+    """
+    if sys.platform == "darwin":
+        fp = _mac_footprint()
+        if fp is not None:
+            return fp
+    import psutil
+
+    mi = psutil.Process().memory_info()
+    if sys.platform == "win32" and hasattr(mi, "private"):
+        return round(mi.private / 2**20, 1)
+    return round(mi.rss / 2**20, 1)
 
 
 class GenWorker:
     """Background generation with latest-request-wins semantics (live mode)."""
 
-    def __init__(self, gen: Generator) -> None:
+    def __init__(self, gen: Generator, clock: Callable[[], float] = time.monotonic) -> None:
         self.gen = gen
+        self.clock = clock
+        self._busy_since: float | None = None  # a request is being generated since
         self._lock = threading.Condition()
         self._pending: tuple[GenRequest, Any] | None = None
         self._result: tuple[GenResult, Any] | None = None
         self.error: str | None = None
+        self._unreported: str | None = None  # latched until the main loop takes it
         self.dropped = 0
         self._stop = False
         self._thread = threading.Thread(target=self._run, name="avb-gen", daemon=True)
@@ -79,6 +158,7 @@ class GenWorker:
                     return
                 req, ctx = self._pending  # type: ignore[misc]
                 self._pending = None
+                self._busy_since = self.clock()
             try:
                 res = self.gen.generate(req)
                 with self._lock:
@@ -86,7 +166,22 @@ class GenWorker:
                     self.error = None
             except GenerationError as e:
                 with self._lock:
-                    self.error = str(e)
+                    self.error = self._unreported = str(e)
+            finally:
+                with self._lock:
+                    self._busy_since = None
+
+    def take_error(self) -> str | None:
+        """The last failure since the previous call, even if a later request succeeded
+        (a fast server restart must still be seen and logged)."""
+        with self._lock:
+            err, self._unreported = self._unreported, None
+            return err
+
+    def stalled_s(self) -> float:
+        """How long the current request has been running (0 when idle)."""
+        with self._lock:
+            return 0.0 if self._busy_since is None else self.clock() - self._busy_since
 
     def close(self) -> None:
         with self._lock:
@@ -135,7 +230,11 @@ class BoothApp:
         self.compositor = Compositor(cw, ch, mirror=cfg.mirror, upscale=Upscaler())
         self.state = BoothStateMachine.from_config(cfg.state)
         self.worker = None if self.sync else GenWorker(generator)
+        self.watchdog_s = float(cfg.gen.watchdog_s)  # live: a request running longer = stalled
+        self._next_probe = 0.0
         self.theme: Theme | None = None
+        self.theme_switches = 0
+        self._theme_requests: collections.deque[int] = collections.deque()
         self.gen_healthy = True
         self.pending_keys: list[str] = []
         self.last_capture: np.ndarray | None = None
@@ -147,6 +246,10 @@ class BoothApp:
         self._safety_info: dict[str, Any] = {}
         self._t_safety = 0.0
         self._capture_t: dict[int, float] = {}
+        self._last_ts = 0
+        self._stall_since: float | None = None
+        self.rss_mb: list[float] = []  # sampled every RSS_EVERY frames (T-81 memory watch)
+        self.mem_mb: list[float] = []  # same instants, mem_mb() (the metric soak judges)
         self._consent = False  # set by CONSENT->COUNTDOWN, cleared after the capture
         self._next_purge = 0.0
         show_ui = (not cfg.headless) if ui is None else ui
@@ -172,7 +275,13 @@ class BoothApp:
         controls = tuple(k for k in theme.controls if k != "depth" or self.conditioner.depth)
         self.conditioner.controls = controls
         self.stabilizer.reset()
+        if self.theme is not None:
+            self.theme_switches += 1
         self.theme = theme
+
+    def request_theme_step(self, step: int = 1) -> None:
+        """Thread-safe: switch theme on the main thread at the start of the next frame."""
+        self._theme_requests.append(step)
 
     def _apply(self, actions: list[Action]) -> list[str]:
         done = []
@@ -212,14 +321,21 @@ class BoothApp:
             info.update(gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped)
             return self._finish(res, cond), info
         self.worker.submit(req, cond)
-        if self.worker.error:
+        stalled = self.worker.stalled_s()
+        if stalled > self.watchdog_s:
+            # a hung generator never raises: the watchdog turns it into an error
             self.gen_healthy = False
-            info["gen_error"] = self.worker.error
+            info["gen_error"] = f"generator stalled for {stalled:.1f} s"
+            return None, info
+        err = self.worker.take_error()
+        if err:
+            self.gen_healthy = False
+            info["gen_error"] = err
         latest = self.worker.latest()
         if latest is None:
             return None, info
         res, ctx = latest
-        self.gen_healthy = self.worker.error is None
+        self.gen_healthy = err is None
         info.update(
             gen_frame=res.frame_id, gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped
         )
@@ -263,6 +379,9 @@ class BoothApp:
             if len(self._capture_t) > 256:
                 self._capture_t.pop(next(iter(self._capture_t)))
         stages: dict[str, float] = {"vision": round(t_vision_ms, 3)}
+        while self._theme_requests:
+            assert self.theme is not None
+            self.set_theme(self.themes.next_id(self.theme.id, self._theme_requests.popleft()))
         step = self.state.update(vis, self.gen_healthy, self.pending_keys)
         self.pending_keys = []
         for tr in step.transitions:
@@ -307,6 +426,10 @@ class BoothApp:
             tc = self.clock()
             frame = self.idle_frame()
             stages["composite"] = round((self.clock() - tc) * 1000, 3)
+            if not self.sync:
+                # nothing is generated while idle: check the generator now and then, so a
+                # crashed server shows the maintenance screen before someone walks in
+                self._probe_generator(IDLE_PROBE_S)
         self.last_frame = frame
         if self._capture_pending:
             self.last_capture = frame.copy()
@@ -354,6 +477,15 @@ class BoothApp:
         }
         if latency is not None:
             rec["latency_ms"] = latency
+        if self.frames % RSS_EVERY == 1:
+            rec["rss_mb"] = rss_mb()
+            rec["mem_mb"] = mem_mb()
+            self.rss_mb.append(rec["rss_mb"])
+            self.mem_mb.append(rec["mem_mb"])
+        if self._stall_since is not None:
+            rec["camera_stall_s"] = round(time.monotonic() - self._stall_since, 3)
+            self._stall_since = None
+        self._last_ts = ts
         if step.transitions:
             rec["transitions"] = [
                 f"{t.src.value}->{t.dst.value}:{t.reason}" for t in step.transitions
@@ -387,7 +519,15 @@ class BoothApp:
             self.photos.purge()
             self._next_purge = now + 60.0
 
-    def _probe_generator(self) -> None:
+    def _probe_generator(self, interval_s: float = 0.25) -> None:
+        if not self.sync:  # live: rate-limited, a remote probe can take its timeout
+            now = time.monotonic()
+            if now < self._next_probe:
+                return
+            self._next_probe = now + interval_s
+            if self.worker is not None and self.worker.stalled_s() > self.watchdog_s:
+                self.gen_healthy = False
+                return
         try:
             self.gen_healthy = bool(self.gen.health().get("ok", True))
         except Exception:  # noqa: BLE001 - an unreachable generator is simply unhealthy
@@ -434,7 +574,11 @@ class BoothApp:
         error: BaseException | None = None
         try:
             while not self.quit and (max_frames is None or self.frames < max_frames):
-                item = q.get()
+                try:
+                    item = q.get(timeout=None if self.sync else STALL_TICK_S)
+                except queue.Empty:  # live: no camera frame (reconnecting): keep the screen
+                    self._stall_tick()
+                    continue
                 if item is _STOP:
                     break
                 if isinstance(item, BaseException):
@@ -443,6 +587,9 @@ class BoothApp:
                 self.process(*item)
         finally:
             stop.set()
+            interrupt = getattr(self.source, "interrupt", None)
+            if callable(interrupt):
+                interrupt()  # a reconnecting camera would otherwise block the reader
             while reader.is_alive():
                 try:
                     q.get_nowait()
@@ -462,7 +609,34 @@ class BoothApp:
             "safety_blocked_frames": self.safety.blocked_frames if self.safety else 0,
             "safety_events": self.safety.events if self.safety else 0,
             "state_history": [f"{t.src.value}->{t.dst.value}" for t in self.state.history],
+            "rss_mb": {
+                "first": self.rss_mb[0] if self.rss_mb else None,
+                "last": self.rss_mb[-1] if self.rss_mb else None,
+                "peak": max(self.rss_mb) if self.rss_mb else None,
+            },
+            "mem_mb": {
+                "first": self.mem_mb[0] if self.mem_mb else None,
+                "last": self.mem_mb[-1] if self.mem_mb else None,
+                "peak": max(self.mem_mb) if self.mem_mb else None,
+            },
         }
+
+    def _stall_tick(self) -> None:
+        """No frame from the source for STALL_TICK_S (camera lost / reconnecting): keep the
+        output alive (windows stay responsive, LED walls do not freeze on an old frame)."""
+        now = time.monotonic()
+        if self._stall_since is None:
+            self._stall_since = now
+        frame = self.idle_frame()
+        if self.ui is not None:
+            frame = self.ui.render(frame, UIView(state="CAMERA_LOST"))
+        self._last_ts += int(STALL_TICK_S * 1000)
+        keys = self.output.write(frame, self._last_ts)
+        if "quit" in keys:
+            self.quit = True
+        if self._log is not None:
+            stall = round(now - self._stall_since, 3)
+            self._log.write(json.dumps({"event": "camera_stall", "stall_s": stall}) + "\n")
 
     def close(self) -> None:
         if self.worker is not None:
@@ -500,7 +674,7 @@ class BoothApp:
                 cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
             )
         vision = Vision.from_config(cfg.vision, cfg.models_dir, cfg.gestures)
-        generator = create_generator(cfg.generator, cfg.gen)
+        generator = create_generator(cfg.generator, cfg.gen, cfg.models_dir)
         generator.warmup()
         output = open_output(cfg.output, cfg.display, cfg.headless)
         photos = (

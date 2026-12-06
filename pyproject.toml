@@ -11,6 +11,7 @@ dependencies = [
     "onnxruntime>=1.17,<1.24 ; python_full_version < '3.11'",
     "opencv-contrib-python>=4.9",
     "pillow>=10",
+    "psutil>=5.9",
     "pyzmq>=26",
     "tomli>=2.0; python_version < '3.11'",
 ]

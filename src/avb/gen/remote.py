@@ -12,6 +12,7 @@ puts request and reply pixels in shared memory owned by this client.
 
 from __future__ import annotations
 
+import threading
 import time
 from multiprocessing import shared_memory
 from typing import Any
@@ -47,6 +48,9 @@ class RemoteGenerator:
         self._rep_shm: shared_memory.SharedMemory | None = None
         self.last_error: str | None = None
         self.failures = 0
+        # the booth calls generate (worker thread) and health (main thread); a ZeroMQ
+        # socket must only be used by one thread at a time
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ transport
 
@@ -65,6 +69,12 @@ class RemoteGenerator:
 
     def _call(
         self, header: dict[str, Any], payload: list[bytes] | None = None
+    ) -> tuple[dict[str, Any], list[zmq.Frame]]:
+        with self._lock:
+            return self._call_locked(header, payload)
+
+    def _call_locked(
+        self, header: dict[str, Any], payload: list[bytes] | None
     ) -> tuple[dict[str, Any], list[zmq.Frame]]:
         sock = self._socket()
         try:

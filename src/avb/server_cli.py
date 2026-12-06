@@ -23,6 +23,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--delay-ms", type=float, help="passthrough only: simulated generation latency (ms)"
     )
+    p.add_argument(
+        "--supervise",
+        action="store_true",
+        help="run the server as a child process and restart it on crash or hang (T-81)",
+    )
+    p.add_argument(
+        "--hang-s",
+        type=float,
+        default=15.0,
+        help="with --supervise: restart after this many seconds without a health reply",
+    )
     p.add_argument("--config", help="config.toml path")
     p.add_argument(
         "--print-config", action="store_true", help="print the effective config as JSON and exit"
@@ -46,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_config:
         print(json.dumps(config_to_dict(cfg)["server"], indent=2))
         return 0
+    if args.supervise:
+        return supervise(cfg, argv if argv is not None else sys.argv[1:], args.hang_s)
     if args.delay_ms is not None:
         cfg.gen.passthrough_delay_ms = args.delay_ms
     if cfg.server.trt:
@@ -61,7 +74,7 @@ def serve(cfg: Any) -> int:
         print("avb-server: --generator cannot be remote://", file=sys.stderr)
         return 2
     try:
-        gen = create_generator(cfg.server.generator, cfg.gen)
+        gen = create_generator(cfg.server.generator, cfg.gen, cfg.models_dir)
     except (NotImplementedError, ValueError) as e:
         print(f"avb-server: {e}", file=sys.stderr)
         return 2
@@ -79,6 +92,43 @@ def serve(cfg: Any) -> int:
         server.serve_forever()
     finally:
         gen.close()
+    return 0
+
+
+def supervise(cfg: Any, argv: list[str], hang_s: float) -> int:
+    from avb.gen.supervisor import Supervisor
+
+    child = [a for a in argv if a != "--supervise"]
+    # drop "--hang-s X" / "--hang-s=X": the child does not need it
+    cleaned: list[str] = []
+    skip = False
+    for a in child:
+        if skip:
+            skip = False
+            continue
+        if a == "--hang-s":
+            skip = True
+            continue
+        if a.startswith("--hang-s="):
+            continue
+        cleaned.append(a)
+    try:
+        sup = Supervisor(
+            [sys.executable, "-m", "avb.server_cli", *cleaned],
+            cfg.server.bind.replace("0.0.0.0", "127.0.0.1"),
+            hang_s=hang_s,
+            log=lambda m: print(m, file=sys.stderr, flush=True),
+        )
+    except ValueError as e:
+        print(f"avb-server: {e}", file=sys.stderr)
+        return 2
+
+    def _stop(signum: int, _frame: object) -> None:
+        sup.request_stop()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    sup.run()
     return 0
 
 

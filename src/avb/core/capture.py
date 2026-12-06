@@ -12,7 +12,9 @@ Every source implements ``read() -> (frame_id, timestamp_ms, rgb) | None``:
 
 from __future__ import annotations
 
+import contextlib
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -237,6 +239,75 @@ class WebcamSource(_SourceBase):
         self._cap.release()
 
 
+class ReconnectingSource(_SourceBase):
+    """A live camera that survives disconnects (T-81): when ``read`` fails, the camera is
+    closed and reopened every ``retry_s`` until it works again. Frame ids and timestamps
+    continue (timestamps from this source's own clock, so the gap is visible downstream).
+
+    ``read`` blocks while the camera is away; :meth:`interrupt` makes it return ``None``
+    (end of stream) so a shutting-down reader thread can finish.
+    """
+
+    def __init__(
+        self,
+        open_fn: Callable[[], Any],
+        retry_s: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] | None = None,
+    ) -> None:
+        self._open_fn = open_fn
+        self.retry_s = retry_s
+        self._clock = clock
+        self._stop = threading.Event()
+        self._sleep = sleep or (lambda s: self._stop.wait(s))
+        self._src: Any = open_fn()  # the first open must work: fail fast on a bad index
+        self._t0 = clock()
+        self._frame_id = 0
+        self.disconnects = 0
+        self.reconnects = 0
+        self.last_error: str | None = None
+
+    @property
+    def connected(self) -> bool:
+        return self._src is not None
+
+    def read(self) -> Frame | None:
+        while not self._stop.is_set():
+            if self._src is None:
+                try:
+                    self._src = self._open_fn()
+                    self.reconnects += 1
+                except CaptureError as e:
+                    self.last_error = str(e)
+                    self._sleep(self.retry_s)
+                    continue
+            try:
+                frame = self._src.read()
+            except CaptureError as e:
+                frame = None
+                self.last_error = str(e)
+            if frame is None:  # lost (or the driver ended the stream)
+                self.disconnects += 1
+                with contextlib.suppress(Exception):
+                    self._src.close()
+                self._src = None
+                continue
+            _, _, rgb = frame
+            fid = self._frame_id
+            self._frame_id += 1
+            return fid, int(round((self._clock() - self._t0) * 1000.0)), rgb
+        return None
+
+    def interrupt(self) -> None:
+        self._stop.set()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._src is not None:
+            self._src.close()
+            self._src = None
+
+
 def open_source(
     spec: str,
     *,
@@ -256,7 +327,8 @@ def open_source(
                 k: getattr(camera, k)
                 for k in ("width", "height", "fps", "manual_exposure", "exposure", "white_balance")
             }
-        return WebcamSource(int(spec), **kw)
+        retry = float(getattr(camera, "reconnect_s", 1.0)) if camera is not None else 1.0
+        return ReconnectingSource(lambda: WebcamSource(int(spec), **kw), retry_s=retry)
     path = Path(spec)
     if path.is_dir():
         return ImageSequenceSource(path, fps=fps)

@@ -39,7 +39,7 @@ from typing import Any
 import numpy as np
 
 from avb.core.types import GenRequest, GenResult
-from avb.gen.base import ControlNetSpec, GenerationError, ThemeParams
+from avb.gen.base import ControlNetSpec, GenerationError, GenerationOOM, ThemeParams, is_oom
 
 CONTROL_KINDS = ("pose", "canny", "depth")
 
@@ -79,6 +79,23 @@ class SDBackendConfig:
     # (kind, model id) pairs, e.g. (("pose", "<openpose ControlNet>"),); empty until D-06
     controlnet_models: tuple[tuple[str, str], ...] = ()
     swap_mode: str = "background"  # "background" | "blocking"
+    # manifest ids (sd15-base, cn-openpose-sd15, ...) resolve to folders under here
+    models_dir: str = "models"
+
+
+def approved_config(**overrides: Any) -> SDBackendConfig:
+    """The D-06 set approved on 2026-12-06 (local snapshots from ``fetch_models.py
+    --generation``), for CUDA tests and tools. ``AVB_CUDA_TEST_MODEL`` still overrides the
+    base model for internal evaluation of candidates."""
+    import os
+
+    base: dict[str, Any] = {
+        "model_id": os.environ.get("AVB_CUDA_TEST_MODEL", "sd15-base"),
+        "lcm_lora": "lcm-lora-sd15",
+        "vae_id": "taesd",
+    }
+    base.update(overrides)
+    return SDBackendConfig(**base)
 
 
 def cuda_available() -> bool:
@@ -190,20 +207,32 @@ class StreamDiffusionGenerator:
             for (_, model), spec in zip(controls, specs, strict=True)
         ]
 
+    def _ref(self, ref: str | None) -> str | None:
+        """Manifest id -> downloaded local folder; other values unchanged."""
+        from avb.core.models import ModelNotAvailable, resolve_model_ref
+
+        if not ref:
+            return ref
+        try:
+            return resolve_model_ref(ref, self.cfg.models_dir)
+        except ModelNotAvailable as e:
+            raise GenerationError(str(e)) from e
+
     def _make_pipeline(self, theme: ThemeParams) -> _Pipeline:
         cfg = self.cfg
         t_index = strength_to_t_index(theme.strength, theme.steps, cfg.num_inference_steps)
         controls = self._controls(theme)
-        lora = {cfg.lcm_lora: 1.0} if cfg.lcm_lora else {}
+        lora = {self._ref(cfg.lcm_lora): 1.0} if cfg.lcm_lora else {}
         for spec in theme.lora:
-            lora[spec.path] = spec.weight
+            lora[self._ref(spec.path)] = spec.weight
+        local_controls = [(kind, self._ref(model)) for kind, model in controls]
         wrapper = self._factory(
-            model_id_or_path=cfg.model_id,
+            model_id_or_path=self._ref(cfg.model_id),
             t_index_list=t_index,
             lora_dict=lora or None,
             mode="img2img",
             output_type="np",
-            vae_id=cfg.vae_id,
+            vae_id=self._ref(cfg.vae_id),
             device=cfg.device,
             dtype=_fp16(),
             frame_buffer_size=1,
@@ -219,7 +248,7 @@ class StreamDiffusionGenerator:
             engine_dir=cfg.engine_dir,
             scheduler=cfg.scheduler,
             use_controlnet=bool(controls),
-            controlnet_config=self._cn_config(controls, theme.controlnets) or None,
+            controlnet_config=self._cn_config(local_controls, theme.controlnets) or None,
             use_ipadapter=False,  # never: FaceID needs InsightFace (D-04)
             use_safety_checker=False,  # content safety is booth/safety.py (T-70)
         )
@@ -262,6 +291,23 @@ class StreamDiffusionGenerator:
             target=self._build_in_background, args=(theme, token), daemon=True
         )
         self._builder.start()
+
+    def load_theme_low_memory(self, theme: ThemeParams) -> None:
+        """Like :meth:`load_theme`, but a rebuild first frees the running pipeline and
+        builds in the foreground (no second pipeline in VRAM). Used after an OOM (T-81)."""
+        controls = self._controls(theme)
+        with self._lock:
+            pipe = self._pipe
+        if pipe is not None and pipe.structure == _structure(theme.lora, controls):
+            self.load_theme(theme)  # hot update, no extra memory
+            return
+        with self._lock:
+            self._token += 1
+            token = self._token
+            old, self._pipe = self._pipe, None
+        if old is not None:
+            _release(old.wrapper)
+        self._install(self._make_pipeline(theme), token)
 
     def _build_in_background(self, theme: ThemeParams, token: int) -> None:
         try:
@@ -313,6 +359,9 @@ class StreamDiffusionGenerator:
             out = pipe.wrapper.img2img(pil)
         except Exception as e:
             self._error = f"{type(e).__name__}: {e}"
+            if is_oom(e):
+                _empty_cache()
+                raise GenerationOOM(f"StreamDiffusion out of memory: {self._error}") from e
             raise GenerationError(f"StreamDiffusion failed: {self._error}") from e
         self._error = None
         arr = np.asarray(out)
@@ -374,6 +423,10 @@ def _release(wrapper: Any) -> None:
     if callable(cleanup) and getattr(wrapper, "use_controlnet", False):
         with contextlib.suppress(Exception):  # cleanup must never break the swap
             cleanup()
+    _empty_cache()
+
+
+def _empty_cache() -> None:
     if cuda_available():
         import torch
 

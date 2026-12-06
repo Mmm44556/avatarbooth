@@ -7,13 +7,18 @@ from typing import Any
 from avb.gen.base import Generator
 
 
-def create_generator(spec: str, gen_cfg: Any = None) -> Generator:
-    """Backend for ``spec``, wrapped in the similarity filter when ``gen.similarity_filter``.
+def create_generator(spec: str, gen_cfg: Any = None, models_dir: str = "models") -> Generator:
+    """Backend for ``spec``, wrapped in the similarity filter when ``gen.similarity_filter``
+    (and, for streamdiffusion, in the out-of-memory degradation of T-81).
 
     The filter runs where the generator runs (inside avb-server for remote setups), so the
     booth never wraps a ``remote://`` generator a second time.
     """
-    gen = _create_backend(spec, gen_cfg)
+    gen = _create_backend(spec, gen_cfg, models_dir)
+    if spec == "streamdiffusion":
+        from avb.gen.degrade import DegradingGenerator
+
+        gen = DegradingGenerator(gen)  # out of VRAM: step down quality instead of failing
     if gen_cfg is not None and gen_cfg.similarity_filter and not spec.startswith("remote://"):
         from avb.gen.similarity import SimilarityFilteredGenerator
 
@@ -23,7 +28,7 @@ def create_generator(spec: str, gen_cfg: Any = None) -> Generator:
     return gen
 
 
-def _create_backend(spec: str, gen_cfg: Any = None) -> Generator:
+def _create_backend(spec: str, gen_cfg: Any = None, models_dir: str = "models") -> Generator:
     """``passthrough`` | ``streamdiffusion`` | ``remote://host:port``.
 
     Backends other than passthrough are imported lazily (CUDA libs never at import time).
@@ -53,6 +58,7 @@ def _create_backend(spec: str, gen_cfg: Any = None) -> Generator:
                     if (model := getattr(gen_cfg, f"controlnet_{kind}"))
                 ),
                 swap_mode=gen_cfg.swap_mode,
+                models_dir=str(models_dir),
             )
         )
     if spec.startswith("remote://"):

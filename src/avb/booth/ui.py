@@ -36,6 +36,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "share_scan": "Scan to download (valid {hours} h)",
         "share_display_only": "Shown only, not stored",
         "maintenance": "Getting ready... please wait",
+        "camera_lost": "Camera reconnecting... please wait",
     },
     "zh-TW": {
         "idle_title": "走近一點，變身足球明星！",
@@ -49,6 +50,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "share_scan": "掃描 QR code 下載（{hours} 小時內有效）",
         "share_display_only": "僅顯示，不會儲存",
         "maintenance": "準備中，請稍候…",
+        "camera_lost": "相機重新連線中，請稍候…",
     },
 }
 
@@ -151,6 +153,8 @@ class UIOverlay:
             ]
         if v.state == "MAINTENANCE":
             return [_Text(s["maintenance"], 0.03, 0.5)]
+        if v.state == "CAMERA_LOST":
+            return [_Text(s["camera_lost"], 0.03, 0.5)]
         return []
 
     def _pil_font(self, px: int) -> Any:

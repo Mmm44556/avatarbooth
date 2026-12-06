@@ -16,6 +16,17 @@ class GenerationError(RuntimeError):
     """The generator failed; the booth switches to the maintenance screen (SPEC 4.13)."""
 
 
+class GenerationOOM(GenerationError):
+    """The GPU ran out of memory (T-81: the generator steps down in quality)."""
+
+
+def is_oom(err: BaseException) -> bool:
+    """CUDA out-of-memory, also when it arrives as text (e.g. from the remote server)."""
+    if isinstance(err, GenerationOOM) or type(err).__name__ == "OutOfMemoryError":
+        return True
+    return "out of memory" in str(err).lower()
+
+
 @dataclass(frozen=True)
 class LoraSpec:
     path: str

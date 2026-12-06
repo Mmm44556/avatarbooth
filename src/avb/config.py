@@ -34,6 +34,7 @@ class CameraConfig:
     manual_exposure: bool = False
     exposure: float | None = None
     white_balance: int | None = None
+    reconnect_s: float = 1.0  # retry interval after the camera is lost (T-81)
 
 
 @dataclass
@@ -45,6 +46,7 @@ class VisionConfig:
     interaction_zone: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
     mask_ema: float = 0.6  # weight of the newest frame in the mask EMA
     face_landmarks: bool = False
+    infer_max_side: int = 960  # models run on the frame scaled to this long side (0 = full)
     # Model ids from models/manifest.toml (must be approved; see tools/check_licenses.py)
     pose_model: str = "mp-pose-full"
     seg_model: str = "mp-selfie-multiclass"
@@ -76,19 +78,22 @@ class GenConfig:
     jpeg_quality: int = 90
     timeout_ms: int = 500  # no reply in time -> generator reported unavailable
     passthrough_delay_ms: float = 0.0
-    # StreamDiffusion (CUDA). Empty until a base model is approved (D-06); may be an
-    # HF repo id or local path during development, never a default before approval.
-    base_model: str = ""
-    lcm_lora: str = ""
-    vae_model: str = ""
+    # StreamDiffusion (CUDA): the D-06 set approved on 2026-12-06. Manifest ids resolve to
+    # models/hf/<id> (uv run python tools/fetch_models.py --generation); an HF repo id or
+    # local path also works for internal evaluation.
+    base_model: str = "sd15-base"
+    lcm_lora: str = "lcm-lora-sd15"
+    vae_model: str = "taesd"
     acceleration: str = "xformers"  # "tensorrt" (engines cached in models/trt/)
     similarity_filter: bool = True
     similarity_threshold: float = 1.0  # max 8x8-block mean abs diff, 64x64 gray, 0..255
     similarity_max_skip: int = 10
-    # ControlNet model ids per control kind (T-33). Empty until approved (D-06).
-    controlnet_pose: str = ""
-    controlnet_canny: str = ""
+    # ControlNet model ids per control kind (T-33), approved with D-06. Depth stays off:
+    # it needs a depth estimator in the conditioning path (cn-depth-sd15 is optional).
+    controlnet_pose: str = "cn-openpose-sd15"
+    controlnet_canny: str = "cn-canny-sd15"
     controlnet_depth: str = ""
+    watchdog_s: float = 5.0  # live: a generate call running longer marks the generator hung
     swap_mode: str = "background"  # theme rebuilds: "background" (swap when ready) | "blocking"
 
 
