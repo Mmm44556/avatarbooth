@@ -41,6 +41,27 @@
 
 ---
 
+## 2026-12-06  T-61 分享模式  [x]
+- 做了什麼：
+  - `booth/share.py` 的 `ShareServer`：標準庫 `ThreadingHTTPServer`。
+    - 只提供兩種網址：`/p/<token>`（照片頁 + 下載連結）和 `/p/<token>.jpg`。
+    - 其餘路徑、未知 token、過期照片一律回 404；不列目錄，路徑用正規表示式嚴格比對，不可能跳脫到其他檔案。
+    - 回應標頭：`no-store`、`no-referrer`、`nosniff`、`X-Frame-Options: DENY`，頁面設 `noindex`。
+    - 不記錄存取 log，避免 token 外洩。
+    - 本機區網 IP 用 UDP connect 取得路由，不會送出任何封包；也可以用 `photo.share_host` 指定。
+  - QR code 用 OpenCV 內建的 `QRCodeEncoder`，不新增依賴。
+  - SHARE 畫面：
+    - lan_qr：顯示 QR code 和「N 小時內有效」。
+    - display_only：顯示「僅顯示，不會儲存」。
+  - 新增 config：`photo.share_bind`、`share_port`（8765）、`share_host`。只有 `share_mode = "lan_qr"` 時才會建立伺服器；BoothApp 關閉時一併停止。
+- 測試（真的 HTTP 伺服器，綁 127.0.0.1）：
+  - 有效連結回傳頁面與 JPEG，標頭正確。
+  - 7 種非法或猜測路徑都回 404；照片過期（假時鐘）後，頁面和圖片立刻回 404，不用等清除程序。
+  - QR 解碼結果等於連結；畫面上的 QR 可以解碼；display_only 畫面沒有 QR。
+  - app 走完 lan_qr 流程，SHARE 畫面的 QR 指向剛存的照片。
+  - `make check` 315 passed、9 skipped。
+- 注意（D-09 待人工決定）：這是區網上的 HTTP，token 讓連結無法被猜到，但同一網路上看到連結的人在到期前都能開啟。若要對外分享（雲端、簡訊、email），需要人工決定方式與隱私條款。
+
 ## 2026-12-06  T-60 拍照流程  [x]
 - 做了什麼：
   - `booth/photo.py` 的 `PhotoStore`。

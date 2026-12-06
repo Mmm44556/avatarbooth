@@ -109,6 +109,7 @@ class BoothApp:
         clock: Callable[[], float] = time.perf_counter,
         ui: bool | None = None,
         photos: PhotoStore | None = None,
+        share: Any = None,
     ) -> None:
         self.cfg = cfg
         self.source, self.vision, self.gen, self.output = source, vision, generator, output
@@ -139,6 +140,7 @@ class BoothApp:
         self._capture_pending = False
         self.photos = photos  # None: "display_only" share mode, nothing is ever stored
         self.last_photo: Photo | None = None
+        self.share = share  # ShareServer in lan_qr mode
         self._consent = False  # set by CONSENT->COUNTDOWN, cleared after the capture
         self._next_purge = 0.0
         show_ui = (not cfg.headless) if ui is None else ui
@@ -279,6 +281,7 @@ class BoothApp:
                 theme_name=self.theme.name if self.theme else "",
                 remaining_s=self.state.remaining_s(ts),
                 retention_hours=self.cfg.photo.retention_hours,
+                share_url=self._share_url(),
             )
             shown = self.ui.render(frame, view, self._last_record if self.hud_on else None)
             stages["ui"] = round((self.clock() - tu) * 1000, 3)
@@ -323,6 +326,11 @@ class BoothApp:
             return {"photo": "refused_no_consent"}
         self.last_photo = self.photos.save(frame, consent=True)
         return {"photo": "saved", "photo_expires_s": self.last_photo.expires_s}  # no token
+
+    def _share_url(self) -> str:
+        if self.state.state is not State.SHARE or self.share is None or self.last_photo is None:
+            return ""
+        return str(self.share.url(self.last_photo.token))
 
     def _purge_photos(self) -> None:
         if self.photos is None:
@@ -410,7 +418,7 @@ class BoothApp:
     def close(self) -> None:
         if self.worker is not None:
             self.worker.close()
-        for obj in (self.output, self.gen, self.vision, self.source):
+        for obj in (self.output, self.gen, self.vision, self.source, self.share):
             close = getattr(obj, "close", None)
             if callable(close):
                 close()
@@ -442,6 +450,12 @@ class BoothApp:
             if cfg.photo.share_mode == "lan_qr"
             else None
         )
+        share = None
+        if photos is not None:
+            from avb.booth.share import ShareServer
+
+            p = cfg.photo
+            share = ShareServer(photos, p.share_bind, p.share_port, p.share_host)
         return cls(
             cfg,
             source=source,
@@ -452,4 +466,5 @@ class BoothApp:
             log_path=log_path,
             force_live=force_live,
             photos=photos,
+            share=share,
         )

@@ -33,6 +33,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "consent_body": "Kept on this device for {hours} h, then deleted.",
         "consent_yes": "Raise your hand to agree ({secs} s)",
         "share_title": "Photo taken!",
+        "share_scan": "Scan to download (valid {hours} h)",
+        "share_display_only": "Shown only, not stored",
         "maintenance": "Getting ready... please wait",
     },
     "zh-TW": {
@@ -44,6 +46,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "consent_body": "照片只存在本機 {hours} 小時，之後自動刪除。",
         "consent_yes": "舉手表示同意（{secs} 秒）",
         "share_title": "拍好了！",
+        "share_scan": "掃描 QR code 下載（{hours} 小時內有效）",
+        "share_display_only": "僅顯示，不會儲存",
         "maintenance": "準備中，請稍候…",
     },
 }
@@ -85,6 +89,7 @@ class UIView:
     theme_name: str = ""
     remaining_s: float = 0.0
     retention_hours: float = 24.0
+    share_url: str = ""  # SHARE in lan_qr mode: QR code target; empty = display only
 
 
 @dataclass(frozen=True)
@@ -134,7 +139,16 @@ class UIOverlay:
             n = max(1, int(np.ceil(v.remaining_s)))
             return [_Text(str(n), 0.2, 0.45, box=False)]
         if v.state == "SHARE":
-            return [_Text(s["share_title"], 0.04, 0.12)]
+            if v.share_url:
+                hours = f"{v.retention_hours:g}"
+                return [
+                    _Text(s["share_title"], 0.04, 0.12),
+                    _Text(s["share_scan"].format(hours=hours), 0.022, 0.62),
+                ]
+            return [
+                _Text(s["share_title"], 0.04, 0.12),
+                _Text(s["share_display_only"], 0.022, 0.18),
+            ]
         if v.state == "MAINTENANCE":
             return [_Text(s["maintenance"], 0.03, 0.5)]
         return []
@@ -190,11 +204,20 @@ class UIOverlay:
 
     def layer(self, v: UIView) -> tuple[np.ndarray, np.ndarray, list[tuple[int, int]]]:
         texts = self.texts(v)
-        key = tuple(texts)
+        qr = v.share_url if v.state == "SHARE" else ""
+        key = (tuple(texts), qr)
         if key not in self._cache:
             rgba = np.zeros((self.h, self.w, 4), np.uint8)
             for t in texts:
                 self._draw(rgba, t)
+            if qr:
+                from avb.booth.share import qr_image
+
+                size = int(min(self.w, self.h) * 0.4)
+                x, y = (self.w - size) // 2, int(self.h * 0.66)
+                y = min(y, self.h - size)
+                rgba[y : y + size, x : x + size, :3] = qr_image(qr, size)
+                rgba[y : y + size, x : x + size, 3] = 255
             alpha = rgba[..., 3].astype(np.float32) / 255.0
             self._cache[key] = (np.ascontiguousarray(rgba[..., :3]), alpha, row_spans(alpha))
             if len(self._cache) > 64:  # countdown / consent seconds create a few variants

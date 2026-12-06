@@ -125,6 +125,10 @@ class PhotoConfig:
     retention_hours: float = 24.0
     # D-09 is undecided; the privacy-safe default stores nothing.
     share_mode: str = "display_only"  # "display_only" | "lan_qr"
+    # lan_qr: local web page; the QR on screen links to http://<share_host>:<share_port>/p/<token>
+    share_bind: str = "0.0.0.0"
+    share_port: int = 8765
+    share_host: str = ""  # empty: this machine's LAN address
 
 
 @dataclass
