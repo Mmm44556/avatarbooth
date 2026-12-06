@@ -31,10 +31,32 @@
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 - T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
+- T-34：`AVB_BENCH_MODEL=<候選模型> AVB_BENCH_CONTROLNETS=<openpose 模型>,<canny 模型> make bench`，把 `reports/bench_gen.json` 印出的表格貼進 PROGRESS；`make test-cuda` 跑 ≥ 20 fps 驗收
 - T-33：`tests/test_controlnet.py` 的 cuda 測試（換主題不中斷且 ≤ 1 s；有 ControlNet 時姿態誤差較低，後者另需 T-14 真人錄影）。也要實測換 LoRA 背景重建時，兩條管線同時佔用的顯存
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-34 生成效能量測  [~]
+- 做了什麼：
+  - `tools/bench.py` 加入 `generation` 階段：掃描解析度（512×512、512×896、384×672）× 步數（1–4）× ControlNet 數（0–2）。每組暖機 10 幀後量 100 幀，記錄 fps、p50 / p95、顯存峰值。
+  - 輸出 `reports/bench_gen.json`，並印出 Markdown 表格（可直接貼進 PROGRESS），標出最佳組合與是否達到 20 fps。
+  - 某一組失敗（例如顯存不足）時記錄錯誤並繼續掃描。
+  - 量測時不開相似度過濾，量的是生成器本身的吞吐量。
+  - 參數：`--gen-model` / `--gen-controlnets` / `--gen-acceleration`（預設 tensorrt），或 `AVB_BENCH_*` 環境變數，沒有預設模型（D-06）。`--stages` 可以只跑部分階段。
+  - 沒有 CUDA 時用 Passthrough 做 dry run（標 `dry_run: true`），只驗證報告格式。
+- 量測（Mac M4，dry run，Passthrough，數字沒有參考價值）：512² 約 610–630 fps、512×896 約 460–490 fps。
+- 測試：掃描的行數與錯誤記錄、fps 隨步數下降、最佳組合判定、表格格式、main 只跑生成階段並寫出兩個 JSON。cuda 測試：有任一組 ≥ 20 fps。`make check` 202 passed、7 skipped。
+- 未達標時的預備方案（量測後依瓶頸選用）：
+  1. TensorRT（T-32）加上 TAESD。
+  2. 1–2 步搭配 LCM 或 TCD。
+  3. 生成 384×672，再由 T-43 放大。
+  4. 相似度過濾提高實際輸出 fps。
+  5. ControlNet 只留 pose。
+  6. 生成和相機 / 合成放在不同程序（T-21 已支援）。
+- 問題與處理：
+  - T-31 的「換 LoRA 會重建」測試在 T-33 改成背景重建後，偶爾會在重建完成前就檢查。改成先 `wait_ready()` 再檢查，驗收條件不變。
+  - 有一次 `test_generator` 的 Passthrough 延遲誤差 8 ms，超過容差 5 ms，連跑 3 次都沒再出現。可能是 Mac 上排程造成的抖動，先觀察。
 
 ## 2026-12-06  T-33 ControlNet 與 LoRA  [~]
 - 做了什麼：

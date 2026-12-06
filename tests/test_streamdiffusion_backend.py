@@ -122,6 +122,7 @@ def test_hot_theme_update_vs_rebuild() -> None:
     assert upd["prompt_list"] == [("b", 1.0)] and upd["seed"] == 9
     assert upd["t_index_list"] == strength_to_t_index(0.6, 2)
     g.load_theme(ThemeParams(prompt="c", lora=(LoraSpec("x.safetensors"),)))
+    assert g.wait_ready(2)  # rebuilds run in the background since T-33
     assert len(FakeWrapper.instances) == 2  # LoRA change -> rebuild
 
 

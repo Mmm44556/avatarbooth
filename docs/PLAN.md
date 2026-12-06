@@ -89,7 +89,7 @@
 - 做什麼：pose / canny ControlNet（多個可疊加）、LoRA 載入與權重、主題熱切換（必要時背景重建再交換）。depth 模型若有可商用選項則一併接上（記錄授權），否則保留介面。
 - 驗收：`[CUDA]` 換主題期間輸出不中斷（無黑幀、無例外）、切換 ≤ 1 s；ControlNet 開啟時姿態一致性提升：生成圖再跑 MediaPipe 姿態，與輸入姿態的關鍵點平均誤差比不開 ControlNet 時低。
 
-### [ ] T-34 生成效能量測
+### [~] T-34 生成效能量測
 - deps：T-32, T-33
 - 做什麼：`make bench` 加入生成段：不同解析度、步數、ControlNet 數量的 fps 與顯存。
 - 驗收：`[CUDA]` 產出表格到 `reports/bench_gen.json` 並寫入 PROGRESS；在 RTX 4090 等級上至少有一組設定達到 ≥ 20 fps（未達標時列出瓶頸與方案，拆出優化任務）。
