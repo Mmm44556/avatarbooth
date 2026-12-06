@@ -57,7 +57,7 @@
 - 做什麼：SPEC 4.5 介面、`PassthroughGenerator`（卡通化 + 主題調色 + 可設定延遲）。
 - 驗收：輸入輸出尺寸一致；同輸入同參數輸出確定（可重現）；模擬延遲設定生效（誤差 < 5 ms）。
 
-### [ ] T-21 生成伺服器與遠端客戶端
+### [x] T-21 生成伺服器與遠端客戶端
 - deps：T-20
 - 做什麼：`avb-server` + `RemoteGenerator`（ZeroMQ，REQ/REP 或 DEALER/ROUTER，支援 JPEG 與 raw）、主題熱切換訊息、健康檢查、逾時處理。本機模式用 shared memory。
 - 驗收：本機起伺服器（Passthrough 後端），客戶端 600 幀往返無遺失；伺服器被 kill 後客戶端 1 s 內回報異常、重啟後自動重連；量測並記錄本機往返延遲。

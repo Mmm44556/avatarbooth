@@ -62,9 +62,9 @@ class GestureConfig:
 class GenConfig:
     width: int = 512
     height: int = 512
-    transport: str = "jpeg"  # "jpeg" | "raw"
+    transport: str = "raw"  # "raw" | "jpeg" (across machines) | "shm" (same machine)
     jpeg_quality: int = 90
-    timeout_ms: int = 1000
+    timeout_ms: int = 500  # no reply in time -> generator reported unavailable
     passthrough_delay_ms: float = 0.0
 
 
@@ -126,8 +126,8 @@ class AppConfig:
     def validate(self) -> None:
         if self.display.rotate not in (0, 90, 180, 270):
             raise ConfigError(f"display.rotate must be 0/90/180/270, got {self.display.rotate}")
-        if self.gen.transport not in ("jpeg", "raw"):
-            raise ConfigError(f"gen.transport must be 'jpeg' or 'raw', got {self.gen.transport!r}")
+        if self.gen.transport not in ("jpeg", "raw", "shm"):
+            raise ConfigError(f"gen.transport must be raw/jpeg/shm, got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):
             raise ConfigError(f"photo.share_mode invalid: {self.photo.share_mode!r}")
         if not 0.0 < self.vision.mask_ema <= 1.0:

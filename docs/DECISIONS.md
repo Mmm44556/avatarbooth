@@ -62,6 +62,11 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - `ThemeParams` 定義在 `gen/base.py`（gen 不能 import booth），是不可變的 frozen dataclass。換主題時換掉整個物件（原子交換），後端不會讀到改一半的參數。主題系統（T-40）負責把 `theme.toml` 轉成 `ThemeParams`。
 - `strength` 在所有後端都代表 img2img 強度（0 = 不變、1 = 完全重畫）；Passthrough 用它混合原圖與卡通化結果，讓 Mac 上也能預覽主題強度的效果。
 
+## D-16 生成程序通訊（T-21）
+- ZeroMQ REQ/REP + Lazy Pirate（逾時就重建 socket）。不用 DEALER/ROUTER：生成本來就是一次一幀，REQ/REP 最簡單，也能自然限制同時只有一個請求在處理。
+- 傳輸方式：同一台機器用 `shm`（ZeroMQ 只傳控制訊息）或 `raw`；跨機器用 `jpeg`（或頻寬夠時用 `raw`）。預設 `raw`，因為兩種部署都能用。
+- `gen.timeout_ms` 預設 500 ms：正常生成約 50 ms，500 ms 足以涵蓋偶發的延遲尖峰，又能確保 1 s 內發現生成程序異常。伺服器在 bind 之前先暖機，客戶端不會遇到冷啟動的第一幀。
+
 ---
 
 ## 授權表
@@ -73,7 +78,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | opencv-contrib-python | 影像處理、光流、影片讀寫、相機 | Apache-2.0（wheel 內含 FFmpeg 動態函式庫，LGPL-2.1，未修改、動態連結） | ✅（FFmpeg 條款見 PROGRESS 待人工決定） |
 | MediaPipe 模型權重（pose / segmenter / face） | 姿態、分割、臉部 landmark | Apache-2.0（HF 模型卡，見 D-12） | ✅ |
 | mediapipe（Python 套件，1.3.0） | 推論 | Apache-2.0 | ✅（間接依賴 matplotlib、Pillow〔MIT-CMU〕、sounddevice 等皆寬鬆授權） |
-| pyzmq | 生成伺服器通訊 | BSD（libzmq 為 MPL-2.0） | T-21 確認 |
+| pyzmq 27.3.0 | 生成伺服器通訊 | BSD-3-Clause（內含 libzmq 4.3.5，MPL-2.0，未修改） | ✅ |
 | StreamDiffusion | 即時生成管線 | Apache-2.0 | ✅（使用分支時需另確認） |
 | StreamDiffusionV2 | 實驗 | Apache-2.0（HF 模型卡標示） | T-35 確認 |
 | torch, diffusers, transformers | 生成 | BSD / Apache-2.0 | T-31 確認 |

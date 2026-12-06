@@ -31,6 +31,25 @@
 
 ---
 
+## 2026-12-06  T-21 生成伺服器與遠端客戶端  [x]
+- 做了什麼：
+  - `gen/protocol.py`：多段 ZeroMQ 訊息 `[header_json, payload...]`，請求類型 generate / theme / health / warmup；影像編碼 raw / jpeg / shm；ThemeParams 和 dict 互轉。
+  - `gen/server.py`：`GenServer`，REP socket、單執行緒（一張 GPU 本來就是循序生成）。生成器出錯時回 `ok:false`，伺服器不會掛掉。`tcp://host:*` 會自動挑空的 port。
+  - `gen/remote.py`：`RemoteGenerator`，Lazy-Pirate REQ（逾時就丟掉 socket，下一次呼叫重新連線，所以伺服器重啟後會自動重連）。任何失敗之後，下一幀之前會先重送目前的主題（重啟的伺服器已經忘了主題）。
+  - `gen/shm.py`：shared memory。由客戶端建立並負責 unlink；伺服器只 attach，並從 resource tracker 取消註冊，避免 Python < 3.13 在伺服器結束時把區段刪掉。圖變大時會重新配置。
+  - `avb-server`：建立生成器 → 暖機 → bind → 印出 `READY <endpoint>`；收到 SIGTERM / SIGINT 會正常結束。`--delay-ms` 可設定 Passthrough 的模擬延遲。
+  - `create_generator("remote://host:port")`。config：`gen.transport` 預設 `raw`（可選 jpeg / shm），`gen.timeout_ms` 1000 → 500（見 D-16）。
+  - `make bench` 加入 `remote_roundtrip`。
+- 依賴：`pyzmq` 27.3.0（BSD-3-Clause；內含 libzmq 4.3.5，MPL-2.0）。
+- 量測數字（Mac M4，本機，伺服器是獨立程序，600 幀，p50 / p95）：
+  - 512×512：只算生成 1.55 / 2.06 ms；raw 2.10 / 2.37；shm 1.78 / 2.03；jpeg 6.62 / 7.05
+  - 512×896（直立）：生成 1.90 / 2.39；raw 2.86 / 3.25；shm 2.52 / 3.11；jpeg 11.0 / 11.8
+  - 傳輸額外開銷：shm 約 0.2–0.6 ms、raw 約 0.5–1 ms、jpeg 約 5–9 ms（jpeg 用在跨機器、頻寬有限時）
+  - 伺服器被 SIGKILL 後，客戶端 501 ms 回報異常；重啟伺服器 106 ms；重啟後第一幀 1.3 ms（自動重連）
+- 驗收：raw / jpeg / shm 各 600 幀往返，frame_id 完整、順序正確；raw / shm 結果和本機 Passthrough bit-exact，jpeg 的平均誤差 < 6。kill 後 < 1 s 回報異常、health 回 ok:false；在同一個 endpoint 重啟後自動重連，主題也已重送（health 的 theme_id 正確）。另外測了主題熱切換、控制圖傳輸、伺服器端錯誤不算連線失敗、shm 區段在 close 後已釋放、SIGTERM 正常結束。`make check` 153 passed、1 skipped。
+- 問題與處理：T-20 的 factory 測試原本斷言 remote 會丟 NotImplementedError，T-21 實作後已移除該斷言。JPEG 比對改用像照片的平滑影像：純雜訊經過兩次 JPEG 本來就會嚴重失真，不能代表真實畫面。
+- 下一輪注意事項：booth 端呼叫 `generate()` 時要接住 `GenerationError`，交給狀態機切到 MAINTENANCE（T-50）。自動重啟伺服器程序（watchdog）是 T-81 的範圍。
+
 ## 2026-12-06  T-20 Generator 介面與 Passthrough  [x]
 - 做了什麼：
   - `gen/base.py`：`Generator` Protocol（load_theme / generate / warmup / health / close）、`GenerationError`、`ThemeParams`（prompt、negative_prompt〔預設含 logo/text/watermark/brand〕、strength、guidance_scale、seed、steps、lora、controlnets、tint、tint_strength、params_version、extra）。`ThemeParams` 放在 gen 層，因為 gen 不能 import booth，見 D-15。

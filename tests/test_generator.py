@@ -112,8 +112,6 @@ def test_factory() -> None:
     assert isinstance(g, PassthroughGenerator) and g.delay_ms == 12.0
     with pytest.raises(NotImplementedError, match="T-31"):
         create_generator("streamdiffusion")
-    with pytest.raises(NotImplementedError, match="T-21"):
-        create_generator("remote://localhost:5555")
     with pytest.raises(ValueError):
         create_generator("magic")
 

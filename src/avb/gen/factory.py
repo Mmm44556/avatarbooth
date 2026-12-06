@@ -20,5 +20,15 @@ def create_generator(spec: str, gen_cfg: Any = None) -> Generator:
     if spec == "streamdiffusion":
         raise NotImplementedError("streamdiffusion backend arrives in T-31 (needs CUDA)")
     if spec.startswith("remote://"):
-        raise NotImplementedError("remote generator arrives in T-21")
+        from avb.gen.remote import RemoteGenerator
+
+        address = "tcp://" + spec[len("remote://") :]
+        if gen_cfg is None:
+            return RemoteGenerator(address)
+        return RemoteGenerator(
+            address,
+            timeout_ms=gen_cfg.timeout_ms,
+            transport=gen_cfg.transport,
+            jpeg_quality=gen_cfg.jpeg_quality,
+        )
     raise ValueError(f"unknown generator {spec!r} (passthrough | streamdiffusion | remote://...)")
