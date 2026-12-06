@@ -47,6 +47,12 @@ def _create_backend(spec: str, gen_cfg: Any = None) -> Generator:
                 vae_id=gen_cfg.vae_model or None,
                 acceleration=gen_cfg.acceleration,
                 engine_dir=engine_dir(gen_cfg),
+                controlnet_models=tuple(
+                    (kind, model)
+                    for kind in ("pose", "canny", "depth")
+                    if (model := getattr(gen_cfg, f"controlnet_{kind}"))
+                ),
+                swap_mode=gen_cfg.swap_mode,
             )
         )
     if spec.startswith("remote://"):

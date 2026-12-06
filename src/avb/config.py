@@ -82,8 +82,13 @@ class GenConfig:
     vae_model: str = ""
     acceleration: str = "xformers"  # "tensorrt" (engines cached in models/trt/)
     similarity_filter: bool = True
-    similarity_threshold: float = 1.0  # mean abs diff of 64x64 gray thumbnail, 0..255
+    similarity_threshold: float = 1.0  # max 8x8-block mean abs diff, 64x64 gray, 0..255
     similarity_max_skip: int = 10
+    # ControlNet model ids per control kind (T-33). Empty until approved (D-06).
+    controlnet_pose: str = ""
+    controlnet_canny: str = ""
+    controlnet_depth: str = ""
+    swap_mode: str = "background"  # theme rebuilds: "background" (swap when ready) | "blocking"
 
 
 @dataclass
@@ -147,6 +152,8 @@ class AppConfig:
             raise ConfigError(f"display.rotate must be 0/90/180/270, got {self.display.rotate}")
         if self.gen.acceleration not in ("xformers", "tensorrt", "none"):
             raise ConfigError(f"gen.acceleration invalid: {self.gen.acceleration!r}")
+        if self.gen.swap_mode not in ("background", "blocking"):
+            raise ConfigError(f"gen.swap_mode invalid: {self.gen.swap_mode!r}")
         if self.gen.transport not in ("jpeg", "raw", "shm"):
             raise ConfigError(f"gen.transport must be raw/jpeg/shm, got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):

@@ -9,6 +9,17 @@ docs/CUDA_SETUP.md for the pinned commit). Its API was read from that source:
 module imports fine on a Mac without CUDA. Never pass IP-Adapter / FaceID configuration:
 FaceID depends on InsightFace weights (non-commercial, D-04).
 
+ControlNet (T-33): the booth draws its own control maps (``booth/conditioning.py``), so
+every ControlNet uses the fork's ``passthrough`` preprocessor and gets ``req.control[kind]``
+via ``update_control_image`` each frame. Model ids come from config (``gen.controlnet_*``)
+or the theme's ``ControlNetSpec.model``; there are no defaults until D-06 is approved.
+
+Theme switching: prompt / strength / seed / guidance / ControlNet weights are hot updates.
+A different LoRA set or ControlNet set needs a new pipeline: it is built in a background
+thread while frames keep coming from the old one, then swapped in (``swap_mode =
+"background"``; "blocking" builds inline). A newer ``load_theme`` supersedes a pending
+build. Two pipelines are resident during the swap, so VRAM must hold both.
+
 Strength mapping: StreamDiffusion expresses img2img strength as the denoising start index
 in ``t_index_list`` out of ``num_inference_steps`` (N). ``strength_to_t_index`` starts at
 round((1 - strength) * N) and spreads ``steps`` indices up to ~0.9 N, matching the
@@ -17,7 +28,9 @@ upstream examples (``[32, 45]`` with N = 50 ~= strength 0.36, 2 steps).
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -26,7 +39,9 @@ from typing import Any
 import numpy as np
 
 from avb.core.types import GenRequest, GenResult
-from avb.gen.base import GenerationError, ThemeParams
+from avb.gen.base import ControlNetSpec, GenerationError, ThemeParams
+
+CONTROL_KINDS = ("pose", "canny", "depth")
 
 
 def strength_to_t_index(strength: float, steps: int, num_inference_steps: int = 50) -> list[int]:
@@ -61,6 +76,9 @@ class SDBackendConfig:
     delta: float = 1.0
     warmup_frames: int = 10
     device: str = "cuda"
+    # (kind, model id) pairs, e.g. (("pose", "<openpose ControlNet>"),); empty until D-06
+    controlnet_models: tuple[tuple[str, str], ...] = ()
+    swap_mode: str = "background"  # "background" | "blocking"
 
 
 def cuda_available() -> bool:
@@ -90,6 +108,23 @@ def _default_wrapper_factory(**kwargs: Any) -> Any:
     return StreamDiffusionWrapper(**kwargs)
 
 
+@dataclass
+class _Pipeline:
+    wrapper: Any
+    theme: ThemeParams
+    t_index: list[int]
+    controls: list[tuple[str, str]]  # (kind, model id) in ControlNet index order
+
+    @property
+    def structure(self) -> tuple[Any, ...]:
+        return _structure(self.theme.lora, self.controls)
+
+
+def _structure(lora: Any, controls: list[tuple[str, str]]) -> tuple[Any, ...]:
+    """What a pipeline is built from; anything else is a hot update."""
+    return (tuple((spec.path, spec.weight) for spec in lora), tuple(controls))
+
+
 class StreamDiffusionGenerator:
     """Generator backed by ``StreamDiffusionWrapper`` (img2img, fixed seed)."""
 
@@ -104,29 +139,67 @@ class StreamDiffusionGenerator:
             raise GenerationError(
                 "no base model configured (gen.base_model); pick an approved model (D-06)"
             )
+        if cfg.swap_mode not in ("background", "blocking"):
+            raise ValueError(f"swap_mode must be background|blocking, got {cfg.swap_mode!r}")
         if require_cuda and not cuda_available():
             raise GenerationError("StreamDiffusion backend needs an NVIDIA GPU with CUDA")
         self.cfg = cfg
-        self.theme = theme or ThemeParams()
         self._factory = wrapper_factory or _default_wrapper_factory
-        self._wrapper: Any = None
-        self._t_index: list[int] = []
+        self._lock = threading.Lock()
+        self._token = 0  # bumped by every load_theme; stale background builds are dropped
+        self._builder: threading.Thread | None = None
         self._frames = 0
         self._last_latency_ms = 0.0
         self._error: str | None = None
-        self._build(self.theme)
+        self._pipe: _Pipeline | None = self._make_pipeline(theme or ThemeParams())
+
+    @property
+    def theme(self) -> ThemeParams:
+        return self._pipe.theme if self._pipe else ThemeParams()
+
+    @property
+    def _wrapper(self) -> Any:
+        return self._pipe.wrapper if self._pipe else None
 
     # ----------------------------------------------------------------- lifecycle
 
-    def _build(self, theme: ThemeParams) -> None:
+    def _controls(self, theme: ThemeParams) -> list[tuple[str, str]]:
+        configured = dict(self.cfg.controlnet_models)
+        out = []
+        for spec in theme.controlnets:
+            if spec.kind not in CONTROL_KINDS:
+                raise GenerationError(f"unknown ControlNet kind {spec.kind!r} {CONTROL_KINDS}")
+            model = spec.model or configured.get(spec.kind, "")
+            if not model:
+                raise GenerationError(
+                    f"no ControlNet model configured for {spec.kind!r} "
+                    f"(gen.controlnet_{spec.kind}); pick an approved model (D-06)"
+                )
+            out.append((spec.kind, model))
+        return out
+
+    @staticmethod
+    def _cn_config(controls: list[tuple[str, str]], specs: tuple[ControlNetSpec, ...]) -> list:
+        return [
+            {
+                "model_id": model,
+                "preprocessor": "passthrough",  # control maps come from booth/conditioning
+                "conditioning_scale": spec.weight,
+                "enabled": True,
+            }
+            for (_, model), spec in zip(controls, specs, strict=True)
+        ]
+
+    def _make_pipeline(self, theme: ThemeParams) -> _Pipeline:
         cfg = self.cfg
-        self._t_index = strength_to_t_index(theme.strength, theme.steps, cfg.num_inference_steps)
+        t_index = strength_to_t_index(theme.strength, theme.steps, cfg.num_inference_steps)
+        controls = self._controls(theme)
         lora = {cfg.lcm_lora: 1.0} if cfg.lcm_lora else {}
         for spec in theme.lora:
             lora[spec.path] = spec.weight
-        self._wrapper = self._factory(
+        wrapper = self._factory(
             model_id_or_path=cfg.model_id,
-            t_index_list=self._t_index,
+            t_index_list=t_index,
             lora_dict=lora or None,
             mode="img2img",
             output_type="np",
@@ -140,54 +213,104 @@ class StreamDiffusionGenerator:
             acceleration=cfg.acceleration,
             use_lcm_lora=False,  # LCM-LoRA is passed explicitly in lora_dict
             use_tiny_vae=cfg.use_tiny_vae,
-            enable_similar_image_filter=False,  # T-32
+            enable_similar_image_filter=False,  # deterministic filter in gen/similarity.py
             cfg_type=cfg.cfg_type,
             seed=theme.seed,
             engine_dir=cfg.engine_dir,
             scheduler=cfg.scheduler,
-            use_controlnet=False,  # T-33
+            use_controlnet=bool(controls),
+            controlnet_config=self._cn_config(controls, theme.controlnets) or None,
             use_ipadapter=False,  # never: FaceID needs InsightFace (D-04)
             use_safety_checker=False,  # content safety is booth/safety.py (T-70)
         )
-        self._wrapper.prepare(
+        wrapper.prepare(
             prompt=theme.prompt,
             negative_prompt=theme.negative_prompt,
             num_inference_steps=cfg.num_inference_steps,
             guidance_scale=theme.guidance_scale,
             delta=cfg.delta,
         )
-        self.theme = theme
+        return _Pipeline(wrapper, theme, t_index, controls)
 
     def load_theme(self, theme: ThemeParams) -> None:
-        """Hot-update prompt / strength / steps / seed / guidance. LoRA changes need a
-        rebuild (done synchronously here; background rebuild + swap is T-33)."""
-        if self._wrapper is None or theme.lora != self.theme.lora:
-            self._build(theme)
+        """Hot-update what the running pipeline supports; otherwise rebuild and swap
+        (in the background by default, so output never stops)."""
+        controls = self._controls(theme)  # validate before touching anything
+        with self._lock:
+            self._token += 1
+            token = self._token
+            pipe = self._pipe
+        if pipe is not None and pipe.structure == _structure(theme.lora, controls):
+            t_index = strength_to_t_index(theme.strength, theme.steps, self.cfg.num_inference_steps)
+            params: dict[str, Any] = dict(
+                guidance_scale=theme.guidance_scale,
+                t_index_list=t_index,
+                seed=theme.seed,
+                prompt_list=[(theme.prompt, 1.0)],
+                negative_prompt=theme.negative_prompt,
+            )
+            if controls:
+                params["controlnet_config"] = self._cn_config(controls, theme.controlnets)
+            with self._lock:
+                pipe.wrapper.update_stream_params(**params)
+                self._pipe = _Pipeline(pipe.wrapper, theme, t_index, controls)
             return
-        t_index = strength_to_t_index(theme.strength, theme.steps, self.cfg.num_inference_steps)
-        self._wrapper.update_stream_params(
-            guidance_scale=theme.guidance_scale,
-            t_index_list=t_index,
-            seed=theme.seed,
-            prompt_list=[(theme.prompt, 1.0)],
-            negative_prompt=theme.negative_prompt,
+        if self.cfg.swap_mode == "blocking" or pipe is None:
+            self._install(self._make_pipeline(theme), token)
+            return
+        self._builder = threading.Thread(
+            target=self._build_in_background, args=(theme, token), daemon=True
         )
-        self._t_index = t_index
-        self.theme = theme
+        self._builder.start()
+
+    def _build_in_background(self, theme: ThemeParams, token: int) -> None:
+        try:
+            new = self._make_pipeline(theme)
+        except Exception as e:  # keep serving the old theme; report via health()
+            with self._lock:
+                if token == self._token:
+                    self._error = f"theme rebuild failed: {type(e).__name__}: {e}"
+            return
+        self._install(new, token)
+
+    def _install(self, new: _Pipeline, token: int) -> None:
+        with self._lock:
+            if token != self._token:
+                return  # superseded by a newer load_theme
+            old, self._pipe = self._pipe, new
+            self._error = None
+        if old is not None and old.wrapper is not new.wrapper:
+            _release(old.wrapper)
+
+    def wait_ready(self, timeout: float | None = None) -> bool:
+        """Block until a pending background rebuild finished. True if none is pending."""
+        b = self._builder
+        if b is not None:
+            b.join(timeout)
+        return b is None or not b.is_alive()
+
+    @property
+    def rebuilding(self) -> bool:
+        return self._builder is not None and self._builder.is_alive()
 
     def generate(self, req: GenRequest) -> GenResult:
-        from PIL import Image  # pillow comes with the CUDA stack (and with matplotlib)
-
         t0 = time.perf_counter()
         img = req.image
         if img.ndim != 3 or img.shape[2] != 3 or img.dtype != np.uint8:
             raise GenerationError(f"expected (h, w, 3) uint8 image, got {img.shape} {img.dtype}")
         h, w = self.cfg.height, self.cfg.width
-        pil = Image.fromarray(img)
-        if img.shape[:2] != (h, w):
-            pil = pil.resize((w, h), Image.BILINEAR)
+        pil = _to_pil(img, w, h)
+        with self._lock:
+            pipe = self._pipe
+        if pipe is None:
+            raise GenerationError("generator is closed")
         try:
-            out = self._wrapper.img2img(pil)
+            for i, (kind, _) in enumerate(pipe.controls):
+                ctrl = req.control.get(kind)
+                if ctrl is None:  # nobody in frame / map not computed: no guidance
+                    ctrl = np.zeros((h, w, 3), np.uint8)
+                pipe.wrapper.update_control_image(i, _to_pil(ctrl, w, h))
+            out = pipe.wrapper.img2img(pil)
         except Exception as e:
             self._error = f"{type(e).__name__}: {e}"
             raise GenerationError(f"StreamDiffusion failed: {self._error}") from e
@@ -204,7 +327,7 @@ class StreamDiffusionGenerator:
 
     def warmup(self) -> None:
         dummy = np.zeros((self.cfg.height, self.cfg.width, 3), np.uint8)
-        for i in range(max(1, len(self._t_index))):
+        for i in range(max(1, len(self._pipe.t_index) if self._pipe else 1)):
             self.generate(GenRequest(-1 - i, 0, dummy, {}, self.theme.theme_id, 0))
         self._frames = 0
 
@@ -215,7 +338,9 @@ class StreamDiffusionGenerator:
             "model": self.cfg.model_id,
             "theme_id": self.theme.theme_id,
             "params_version": self.theme.params_version,
-            "t_index_list": list(self._t_index),
+            "t_index_list": list(self._pipe.t_index) if self._pipe else [],
+            "controlnets": [k for k, _ in self._pipe.controls] if self._pipe else [],
+            "rebuilding": self.rebuilding,
             "frames": self._frames,
             "last_latency_ms": round(self._last_latency_ms, 3),
         }
@@ -229,4 +354,27 @@ class StreamDiffusionGenerator:
         return h
 
     def close(self) -> None:
-        self._wrapper = None
+        with self._lock:
+            self._token += 1  # drop any pending build
+            pipe, self._pipe = self._pipe, None
+        if pipe is not None:
+            _release(pipe.wrapper)
+
+
+def _to_pil(img: np.ndarray, w: int, h: int) -> Any:
+    from PIL import Image
+
+    pil = Image.fromarray(img)
+    return pil if img.shape[:2] == (h, w) else pil.resize((w, h), Image.BILINEAR)
+
+
+def _release(wrapper: Any) -> None:
+    """Free a replaced pipeline's GPU memory (best effort)."""
+    cleanup = getattr(wrapper, "cleanup_controlnets", None)
+    if callable(cleanup) and getattr(wrapper, "use_controlnet", False):
+        with contextlib.suppress(Exception):  # cleanup must never break the swap
+            cleanup()
+    if cuda_available():
+        import torch
+
+        torch.cuda.empty_cache()

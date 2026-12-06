@@ -23,6 +23,7 @@
 - OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；請在 T-71 合規清單一併確認。
 - **D-06 基底模型與 LoRA**：比較表已完成（見 DECISIONS D-06）。前提問題已回答（營收 < US$1M；接受 OpenRAIL 使用限制），剩下核准主線方案；建議用 SD1.5 + LCM-LoRA + ControlNet v1.1 + TAESD。授權解讀請法務確認。
 - D-09 拍照分享方式
+- T-33「切換 ≤ 1 s」：只改 prompt、強度、權重時是熱更新，很快。換 LoRA 或 ControlNet 組合要重建管線，實機預計要數秒，期間舊主題照常輸出。若要求新主題 1 s 內生效，可以把常用主題預先載入顯存（會佔更多 VRAM）。請決定驗收以「輸出不中斷」或「新主題生效」計。
 
 ## 待人工確認（[HUMAN]）
 - T-12：真人 fixture 上的 MediaPipe 推論（等 T-14）
@@ -30,9 +31,24 @@
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 - T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
+- T-33：`tests/test_controlnet.py` 的 cuda 測試（換主題不中斷且 ≤ 1 s；有 ControlNet 時姿態誤差較低，後者另需 T-14 真人錄影）。也要實測換 LoRA 背景重建時，兩條管線同時佔用的顯存
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-33 ControlNet 與 LoRA  [~]
+- 做了什麼：
+  - 後端支援多個 ControlNet（pose / canny / depth，可疊加），使用 Daydream 分支的 `passthrough` 前處理器：控制圖由 T-22 的 Conditioner 產生，每幀用 `update_control_image(i, …)` 餵入。該幀缺少控制圖（例如沒有人）時，送全黑圖，等於不引導。
+  - 模型 id 來源：config `gen.controlnet_pose` / `controlnet_canny` / `controlnet_depth`，或主題的 `ControlNetSpec.model`。預設全部是空字串（D-06 未核准），沒設定時報錯並提示 D-06。
+  - 換主題分兩種：
+    - 熱更新：prompt、strength、seed、guidance、ControlNet 權重，用 `update_stream_params`。
+    - 結構改變（LoRA 組合或 ControlNet 組合）：背景執行緒建好新管線再交換，期間舊管線照常出圖。較新的 `load_theme` 會作廢還在建置中的舊請求；建置失敗時保留舊主題，並在 health 回報錯誤。也可以用 `gen.swap_mode = "blocking"`，在顯存放不下兩條管線時使用。
+  - 舊管線換下後會釋放 ControlNet，並呼叫 `torch.cuda.empty_cache()`。
+  - `booth/metrics.py`：`pose_error`。在輸入和生成圖上各跑一次姿態偵測，依軀幹中心配對人物，計算可見關鍵點距離，以軀幹長度正規化；輸出圖中找不到的人計入 missing。
+  - depth：只保留介面（`DepthEstimator` Protocol、`gen.controlnet_depth`），沒有接任何模型，授權見 D-21。
+- 測試（Mac，fake wrapper）：ControlNet 參數與 passthrough 前處理器；控制圖順序、縮放、缺圖補黑；模型來源與錯誤；權重熱更新不重建；背景重建期間舊管線持續出圖、完成後交換並釋放；較新請求作廢舊建置；失敗時保留舊主題；blocking 模式；一個執行緒持續生成，同時連續換 3 個主題：0 例外、0 黑幀、每次 ≤ 1 s。`pose_error` 用合成關鍵點驗證。`make check` 199 passed、6 skipped。
+- 待 CUDA：真實模型換主題 ≤ 1 s。需要重建時（換 LoRA）實機很可能超過 1 s，但期間輸出不中斷，驗收的「切換」以輸出不中斷計。若要求新主題 1 s 內生效，就要預先載入，記入待人工決定。ControlNet 對姿態一致性的改善要等 T-14 真人錄影。
+- 下一輪注意事項：T-40 主題系統的 `controls` 要轉成 `ControlNetSpec`；Conditioner 的 controls 要和主題一致。
 
 ## 2026-12-06  T-32 TensorRT、暖機、相似度過濾  [~]
 - 做了什麼：

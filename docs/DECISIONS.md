@@ -144,6 +144,11 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 解讀：在公司自有、自行營運的生成主機上安裝與使用，屬於「使用」，不是「散布」。若將來把整機或軟體賣給客戶（散布 TensorRT runtime），要另外確認 SLA 的散布條款。**這是工程端的解讀，不是法律意見；請法務確認。**
 - TensorRT 是選配：`gen.acceleration` 預設 `xformers`，不裝 TensorRT 也能跑（較慢）。
 
+## D-21 ControlNet 與換主題（T-33）
+- 控制圖由我們自己產生（T-22），ControlNet 一律使用 `passthrough` 前處理器，不使用分支內建的 openpose / depth 前處理器，避免夾帶授權不明的權重。
+- 換主題時，LoRA 或 ControlNet 組合改變一律背景重建再交換；只改參數時熱更新。換主題的過程中不允許出現黑幀或停頓。
+- depth：目前不接。候選是 Depth Anything V2 **Small**（Apache-2.0）；同系列的 Base / Large / Giant 是 CC-BY-NC-4.0，禁用。另外搭配 ControlNet v1.1 depth（OpenRAIL）。正式接入前要在 manifest 記錄並經 D-06 核准。
+
 ---
 
 ## 授權表

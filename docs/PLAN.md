@@ -84,7 +84,7 @@
 - 做什麼：TensorRT 引擎建置與快取、啟動暖機、相似度過濾。
 - 驗收：`[CUDA]` 第二次啟動不重建引擎；暖機後第一幀耗時 < 3 倍平均；靜止輸入時略過比例 > 50%。
 
-### [ ] T-33 ControlNet 與 LoRA
+### [~] T-33 ControlNet 與 LoRA
 - deps：T-31, T-22
 - 做什麼：pose / canny ControlNet（多個可疊加）、LoRA 載入與權重、主題熱切換（必要時背景重建再交換）。depth 模型若有可商用選項則一併接上（記錄授權），否則保留介面。
 - 驗收：`[CUDA]` 換主題期間輸出不中斷（無黑幀、無例外）、切換 ≤ 1 s；ControlNet 開啟時姿態一致性提升：生成圖再跑 MediaPipe 姿態，與輸入姿態的關鍵點平均誤差比不開 ControlNet 時低。
