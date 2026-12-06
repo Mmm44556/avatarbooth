@@ -154,3 +154,13 @@ def test_mediapipe_on_real_fixture(video: Path) -> None:
     finally:
         v.close()
     assert seen >= 1
+
+
+def test_vision_emits_gestures() -> None:
+    from avb.core.gestures import GestureDetector, RaiseHand
+
+    pose = _pose_at(0.5)
+    pose.landmarks[16] = (0.52, 0.05)  # right wrist above the nose (y=0.2)
+    v = Vision(FakePose([[pose]] * 40), FakeSeg(), enter_frames=1, gestures=GestureDetector())
+    events = [e for i in range(40) for e in v.process(i, i * 33, _frame()).gestures]
+    assert len(events) == 1 and isinstance(events[0], RaiseHand) and events[0].side == "right"

@@ -31,6 +31,16 @@
 
 ---
 
+## 2026-12-06  T-13 手勢  [x]
+- 做了什麼：`core/gestures.py`：`GestureDetector`、`RaiseHand(track_id, timestamp_ms, side)`、`TakePhoto`。
+  - 舉手：手腕（15 / 16）高於鼻子（0）持續 0.8 s。
+  - 比框（選配，可關）：雙手腕在頭部高度、分在頭兩側、距離在肩寬的 0.2–1.5 倍之間，持續 1 s。這個姿勢成立時優先於舉手。
+  - 計時用時間戳，不用幀數。
+  - 已接進 `Vision`（`gestures=` 參數；`from_config(..., gesture_cfg)`），事件放在 `VisionResult.gestures`。
+- 規則（見 D-14）：同一次持續動作只觸發一次，要放下再舉才會再觸發；冷卻時間以「每人 × 手勢類別」計，左右手共用；冷卻中完成的動作直接作廢、不延後觸發；`missed_frames > 0` 或關鍵點 visibility < 0.5 視為沒有做動作（計時中斷）。
+- 驗收（合成 landmark 序列，30 fps）：舉手 0.8 s 剛好在第 24 幀後觸發一次；0.5 s 與 767 ms 不觸發；冷卻內第二次舉手不觸發、冷卻後會觸發；兩人同時舉手同一幀各自觸發；冷卻各人獨立。另外測了一直舉著只觸發一次、雙手同舉只觸發一次、比框觸發 TakePhoto 而不是 RaiseHand、coasting 或低可見度會中斷計時、15 / 60 fps 下時間一樣正確。`make check` 120 passed、1 skipped。
+- 下一輪注意事項：手勢門檻是幾何規則，`[HUMAN]` 真人影片（T-14）上可能要調整比框的範圍。下一個可做的任務：T-14 是純 HUMAN，但工具部分（`tools/record_fixture.py`）loop 可以做。
+
 ## 2026-12-06  T-12 Vision：姿態、分割、人物追蹤  [~]
 - 做了什麼：
   - `core/types.py`：SPEC 3 的資料結構。`Person` 多一個 `missed_frames` 欄位，見 D-13。

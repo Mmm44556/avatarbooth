@@ -14,6 +14,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from avb.core.filters import MaskSmoother
+from avb.core.gestures import GestureDetector
 from avb.core.models import resolve_model
 from avb.core.tracking import Detection, PersonTracker
 from avb.core.types import Person, VisionResult
@@ -186,15 +187,20 @@ class Vision:
         exit_frames: int = 30,
         interaction_zone: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0),
         mask_ema: float = 0.6,
+        gestures: GestureDetector | None = None,
     ) -> None:
         self.pose, self.segmenter, self.face = pose, segmenter, face
+        self.gestures = gestures
         self.zone = interaction_zone
         self.tracker = PersonTracker(enter_frames=enter_frames, exit_frames=exit_frames)
         self.smoother = MaskSmoother(alpha=mask_ema)
 
     @classmethod
-    def from_config(cls, vision_cfg: Any, models_dir: str | Path = "models") -> Vision:
-        """Build with MediaPipe models from a :class:`avb.config.VisionConfig`."""
+    def from_config(
+        cls, vision_cfg: Any, models_dir: str | Path = "models", gesture_cfg: Any = None
+    ) -> Vision:
+        """Build with MediaPipe models from :class:`avb.config.VisionConfig` (and, if given,
+        a :class:`avb.config.GestureConfig` to enable gesture detection)."""
         pose = MediaPipePose(
             resolve_model(vision_cfg.pose_model, models_dir), num_poses=vision_cfg.num_poses
         )
@@ -212,6 +218,7 @@ class Vision:
             exit_frames=vision_cfg.exit_frames,
             interaction_zone=tuple(vision_cfg.interaction_zone),
             mask_ema=vision_cfg.mask_ema,
+            gestures=GestureDetector.from_config(gesture_cfg) if gesture_cfg else None,
         )
 
     def process(self, frame_id: int, timestamp_ms: int, rgb: np.ndarray) -> VisionResult:
@@ -253,7 +260,8 @@ class Vision:
             zone_mask = np.zeros_like(mask)
             zone_mask[int(y0 * h) : int(np.ceil(y1 * h)), int(x0 * w) : int(np.ceil(x1 * w))] = 1
             mask = mask * zone_mask
-        return VisionResult(frame_id, timestamp_ms, persons, mask, classes, [])
+        events = self.gestures.update(persons, timestamp_ms) if self.gestures else []
+        return VisionResult(frame_id, timestamp_ms, persons, mask, classes, events)
 
     def close(self) -> None:
         for m in (self.pose, self.segmenter, self.face):
