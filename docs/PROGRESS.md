@@ -26,6 +26,14 @@
 
 ---
 
+## 2026-12-06  T-02 授權檢查工具與授權表  [x]
+- 做了什麼：`tools/check_licenses.py` + `tools/license_policy.toml`（允許清單、拒絕樣式、`allow_models`、`exempt`、需附理由的逐套件覆寫）+ `models/manifest.toml`（欄位說明，目前沒有條目）。`make check` 直接執行它。
+  - 套件：授權來源優先順序是 PEP 639 `License-Expression` > trove classifiers（多個時任選一個）> 短的 `License` 欄位（超過 100 字元視為全文，不解析；例如 numpy 的全文提到隨附的 GPL 元件）。支援 SPDX 的 OR / AND / WITH 與括號。GPL / LGPL / AGPL / NC / 非商用 / research-only / SSPL / BUSL 一律失敗；不在允許清單也失敗（unknown）。
+  - 權重：必填 id / file / source / license / approved，id 不得重複，授權規則同套件（另可用 `allow_models`）。AppConfig 預設值、`config.example.toml`、`themes/*/theme.toml` 引用到未核准權重會失敗；名稱為 `model`、`*_model`、`weights` 的 key 指向沒登記在 manifest 的檔案也會失敗。
+- 驗收：全新 venv 執行通過（11 個套件）；加入 `CC-BY-NC-4.0` 的權重條目時 exit 1，錯誤訊息指出 `model nc-lora`；假套件同樣會被點名。`make check` 51 passed。
+- 問題與處理：trove 名稱裡有括號（例如 `GNU General Public License v3 (GPLv3)`），一開始被當成運算式分組，誤判成 unknown。改成沒有運算子的字串整串當作單一名稱判斷，classifiers 逐一判斷。
+- 下一輪注意事項：LGPL 目前也算拒絕（動態連結一般可接受，但要逐案以覆寫加理由放行）。之後裝 `cuda` extra 時，torch 的 nvidia-* 相依套件是 NVIDIA 專屬授權，會被擋下；T-31/T-32 要人工確認條款後，在 policy 加覆寫。T-03 把 MediaPipe 模型加進 manifest 時要附 sha256 與 url。
+
 ## 2026-12-06  T-01 建立專案  [x]
 - 做了什麼：`pyproject.toml`（uv、hatchling、`src/` 佈局、套件 `avb`、extra `cuda` 目前只含 torch、dev group：pytest + ruff）、`.python-version` = 3.10、`Makefile`（check / test-fast / test-cuda / licenses / bench）、`.gitignore`、`src/avb/config.py`（巢狀 dataclass；預設 < `config.toml` < CLI；未知 key 與型別錯誤會報錯）、`avb` / `avb-server` CLI（`--help`、`--print-config`；實際管線與伺服器尚未實作，分別回傳 exit 1 並指向 T-52 / T-21）、`config.example.toml`、`tools/bench.py` 骨架、`tests/conftest.py`（沒有 CUDA 時自動略過 `cuda` 測試）。
 - 測試：在子程序 import avb.*，確認 `sys.modules` 沒有 torch/streamdiffusion/tensorrt/diffusers/transformers；分層規則用 AST 檢查（含相對 import），另有測試確認檢查器真的抓得到違規；另有 config 與 CLI 測試。`make check` 21 passed。

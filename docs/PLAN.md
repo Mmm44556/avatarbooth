@@ -13,7 +13,7 @@
 - 做什麼：`pyproject.toml`（uv，套件 `avb`，`src/` 佈局，extra `cuda`）、`Makefile`（check / test-fast / test-cuda / bench）、ruff、pytest（marker：slow、cuda）、`.gitignore`（含 `models/ photos/ reports/ fixtures/real/`）、`src/avb/config.py`、CLI 入口 `avb --help`、`avb-server --help`。
 - 驗收：Mac 上 `make check` 通過；`import avb` 不會 import torch（測試檢查 `sys.modules`）；分層 import 規則測試（core 不 import gen/booth，gen 不 import booth）通過。
 
-### [ ] T-02 授權檢查工具與授權表
+### [x] T-02 授權檢查工具與授權表
 - deps：T-01
 - 做什麼：`tools/check_licenses.py`：讀已安裝套件授權，遇到 GPL/AGPL/NC/未知就失敗（允許清單寫在設定檔）；另檢查 `models/manifest.toml`（每個權重檔的來源、授權、核准狀態），未核准的權重不能被預設設定引用。加入 `make check`。
 - 驗收：工具在乾淨環境通過；人為加入一個 NC 授權條目時失敗並指出是哪一個。

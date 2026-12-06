@@ -38,6 +38,11 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 設定：`src/avb/config.py` 的巢狀 dataclass；優先順序為預設值 < `config.toml` < CLI。未知 key 一律報錯，避免打錯字時悄悄用預設值。
 - `photo.share_mode` 預設 `display_only`（不存檔），等 D-09 決定。
 
+## D-11 授權閘門規則（T-02）
+- 套件與權重共用 `tools/license_policy.toml`：命中拒絕樣式（GPL / LGPL / AGPL / NC / 非商用 / research-only / SSPL / BUSL）或不在允許清單一律失敗。缺少或誤導的 metadata 用逐套件覆寫處理，必須附理由，而且覆寫的授權仍要通過規則。
+- LGPL 預設拒絕；確定只做動態連結時，由人工以覆寫放行並記錄理由。
+- 權重另需 `approved = true`（人工核准）才能被預設設定或隨附主題引用；`allow_models` 放只適用權重的授權（例如 OpenRAIL 系列），由人工依 D-06 填入。
+
 ---
 
 ## 授權表

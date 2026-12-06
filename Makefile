@@ -19,10 +19,8 @@ test-fast:
 test-cuda:
 	uv run pytest -q -m cuda
 
-# T-02 replaces the placeholder with the real license checker.
 licenses:
-	@if [ -f tools/check_licenses.py ]; then uv run python tools/check_licenses.py; \
-	else echo "licenses: tools/check_licenses.py not implemented yet (T-02)"; fi
+	uv run python tools/check_licenses.py
 
 bench:
 	uv run python tools/bench.py

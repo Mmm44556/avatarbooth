@@ -1,0 +1,42 @@
+# License policy for tools/check_licenses.py (T-02). Maintained by humans.
+# Matching is case-insensitive on whole license names / SPDX ids.
+# Anything denied OR not allowed (unknown) fails `make check`.
+
+# Patterns (regex, case-insensitive) that always fail, for packages and model weights.
+deny_patterns = [
+  '\b(A|L)?GPL',                 # GPL / LGPL / AGPL (SPDX ids and GPLv3-style names)
+  'General Public License',      # trove classifiers
+  'Affero',
+  '\bNC\b', '-NC\b', 'BY-NC', 'non-?commercial',
+  'research[- ]only', 'research use',
+  '\bSSPL\b', 'Business Source', '\bBUSL\b',
+]
+
+# Allowed SPDX ids and trove-classifier names (packages and model weights).
+allow = [
+  "MIT", "MIT License", "MIT-0",
+  "BSD", "BSD License", "BSD-2-Clause", "BSD-3-Clause", "0BSD",
+  "Apache-2.0", "Apache 2.0", "Apache License 2.0", "Apache Software License",
+  "Apache License, Version 2.0",
+  "ISC", "ISC License (ISCL)",
+  "PSF-2.0", "Python Software Foundation License",
+  "MPL-2.0", "Mozilla Public License 2.0 (MPL 2.0)",
+  "Zlib", "zlib/libpng License",
+  "Unlicense", "The Unlicense (Unlicense)",
+  "CC0-1.0", "CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
+  "HPND", "Historical Permission Notice and Disclaimer (HPND)",
+]
+
+# Extra licenses acceptable only for model weights (commercial use permitted;
+# conditions recorded in docs/DECISIONS.md). Empty until reviewed (see D-06).
+allow_models = []
+
+# Packages never checked (this project itself).
+exempt = ["avb"]
+
+# Per-package overrides when metadata is missing or misleading. Each needs a reason;
+# the override license is still checked against the policy above.
+# [packages.example-pkg]
+# license = "BSD-3-Clause"
+# reason = "metadata empty; LICENSE file in sdist is BSD-3-Clause (checked 2026-12-06)"
+[packages]

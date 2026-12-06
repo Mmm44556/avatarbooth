@@ -1,0 +1,13 @@
+# Model weight manifest (T-02 / T-03). One [[model]] table per weight file.
+# Required: id, file, source, license, approved.  T-03 adds url + sha256 for download.
+# `approved = true` only after human review recorded in docs/DECISIONS.md.
+# Unapproved weights must not be referenced by default config or shipped themes.
+#
+# [[model]]
+# id = "example"
+# file = "mediapipe/example.task"     # relative to models/
+# source = "https://..."              # model card / official page
+# license = "Apache-2.0"
+# license_url = "https://..."
+# approved = false
+# notes = ""
