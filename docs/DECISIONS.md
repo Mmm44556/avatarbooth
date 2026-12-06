@@ -190,6 +190,18 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - `--sync`：不丟幀、生成同步，供 headless 測試與錄影使用。即時模式：丟舊幀，生成用最新請求優先的 worker。
 - 生成結果一律和產生它的請求的 conditioning 配對（遮罩、相機輸入），不拿最新一幀的遮罩去配舊的生成圖。
 
+## D-27 內容安全（T-70）
+- 分類器：AdamCodd/vit-base-nsfw-detector（Apache-2.0；基底 google/vit-base-patch16-384 也是 Apache-2.0），用同 repo 的 int8 ONNX（88 MB，固定 commit 8587de99），由 onnxruntime（MIT）執行。不用 CompVis safety checker，因為模型卡沒有標授權。
+- 模型卡自己註明：在生成影像上表現較差（準確率 0.86），而且偏嚴格（露肩、大面積皮膚也會判 NSFW）。所以門檻做成設定值 `safety.threshold`（預設 0.6），要用實機生成結果調整（[HUMAN]）。
+- 一律 fail closed：
+  - `safety.checker="auto"` 時，只要是真正的生成器（streamdiffusion、remote），找不到分類器就拒絕啟動；只有 passthrough 不檢查，因為它只是調色後的相機畫面。要關掉檢查必須明確設 `"none"`。
+  - 分類器發生錯誤時，當作不安全處理。
+- 判定不安全時，改顯示生成器當時看到的相機裁切圖，走同一條合成路徑，所以會套上主題調色。同時清空時間混合的歷史，並在之後的 `hold_frames` 幀（預設 15）繼續替換，避免分數在門檻附近跳動時閃出畫面。
+- 執行時機：
+  - sync / headless：每幀在顯示前檢查，結果可重現。
+  - 即時模式：背景執行緒檢查最新一幀。M4 CPU 上一次檢查 73 ms，同步檢查會讓 fps 減半；代價是一張未檢查的幀最多可能顯示一次檢查的時間（約 2–3 幀）。NVIDIA 主機安裝 onnxruntime-gpu 後應該能做到每幀同步檢查（待 CUDA 量測）。CoreML 在這張圖上反而比較慢（292 ms），所以不使用。
+- log 只記數字（`safety`、`safety_score`、`stages_ms.safety`），不存任何影像。
+
 ---
 
 ## 授權表
@@ -208,7 +220,8 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | TensorRT | 加速 | NVIDIA 專屬授權（SLA） | ⚠️ 自營主機使用可；販售整機前請法務確認散布條款（D-20） |
 | 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |
 | SpoutGL / syphon-python / ndi-python / screeninfo | 輸出到 TouchDesigner、第二螢幕 | BSD-3 / MIT / MIT / MIT（NDI SDK 本身是 Vizrt 專屬授權） | ✅ 選配；NDI 商用前請確認 SDK 條款（D-25） |
-| NSFW 分類器 | 內容安全 | 待選 | T-70 確認 |
+| NSFW 分類器 AdamCodd/vit-base-nsfw-detector（int8 ONNX） | 內容安全 | Apache-2.0 | ✅（D-27） |
+| onnxruntime 1.23 | 執行 NSFW 分類器 | MIT（間接依賴 protobuf〔BSD-3〕、sympy〔BSD〕、flatbuffers〔Apache-2.0〕、coloredlogs〔MIT〕） | ✅ |
 | Pillow | UI 文字（CJK）、StreamDiffusion 輸入轉換 | MIT-CMU | ✅（T-53 起列為直接依賴；字型不隨專案散布，使用系統字型或 `ui.font`） |
 | pytest, ruff, hatchling, tomli | 開發 / 建置 / 3.10 讀 TOML | MIT | ✅ |
 | InsightFace 預訓練權重 | — | 非商用 | ⛔ 禁用（D-04） |

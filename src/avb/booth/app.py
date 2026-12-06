@@ -32,6 +32,7 @@ import numpy as np
 from avb.booth.compositor import Compositor
 from avb.booth.conditioning import Conditioned, Conditioner
 from avb.booth.photo import Photo, PhotoStore
+from avb.booth.safety import SafetyGate
 from avb.booth.state import Action, BoothStateMachine, State
 from avb.booth.temporal import TemporalStabilizer
 from avb.booth.theme import Theme, ThemeLibrary
@@ -110,6 +111,7 @@ class BoothApp:
         ui: bool | None = None,
         photos: PhotoStore | None = None,
         share: Any = None,
+        safety: SafetyGate | None = None,
     ) -> None:
         self.cfg = cfg
         self.source, self.vision, self.gen, self.output = source, vision, generator, output
@@ -141,6 +143,9 @@ class BoothApp:
         self.photos = photos  # None: "display_only" share mode, nothing is ever stored
         self.last_photo: Photo | None = None
         self.share = share  # ShareServer in lan_qr mode
+        self.safety = safety  # None: passthrough (nothing generated) or explicitly disabled
+        self._safety_info: dict[str, Any] = {}
+        self._t_safety = 0.0
         self._consent = False  # set by CONSENT->COUNTDOWN, cleared after the capture
         self._next_purge = 0.0
         show_ui = (not cfg.headless) if ui is None else ui
@@ -220,8 +225,22 @@ class BoothApp:
         return self._finish(res, ctx), info
 
     def _finish(self, res: GenResult, cond: Conditioned) -> np.ndarray:
+        image = res.image
+        if self.safety is not None:
+            ts = self.clock()
+            v = self.safety.check(image)
+            self._t_safety = (self.clock() - ts) * 1000
+            if v.score is not None:
+                self._safety_info["safety_score"] = round(v.score, 4)
+            if v.blocked:
+                # show the camera crop instead (graded by the compositor like any frame);
+                # the unsafe image must not survive in the temporal history either
+                image = cond.image
+                self._safety_info["safety"] = "blocked"
+                if v.new_block:
+                    self.stabilizer.reset()
         t0 = self.clock()
-        stable = self.stabilizer(res.image, cond.image)
+        stable = self.stabilizer(image, cond.image)
         t1 = self.clock()
         out = self.compositor.compose(stable, cond.mask)
         self._t_temporal, self._t_compose = (t1 - t0) * 1000, (self.clock() - t1) * 1000
@@ -254,13 +273,19 @@ class BoothApp:
             tc = self.clock()
             cond = self.conditioner(rgb, vis)
             stages["conditioning"] = round((self.clock() - tc) * 1000, 3)
-            self._t_temporal = self._t_compose = 0.0
+            self._t_temporal = self._t_compose = self._t_safety = 0.0
+            self._safety_info = {}
             tg = self.clock()
             frame, info = self._generate(cond, fid, ts)
+            info.update(self._safety_info)
             total_gen = (self.clock() - tg) * 1000
             stages["temporal"] = round(self._t_temporal, 3)
             stages["composite"] = round(self._t_compose, 3)
-            stages["generate"] = round(total_gen - self._t_temporal - self._t_compose, 3)
+            if self.safety is not None:
+                stages["safety"] = round(self._t_safety, 3)
+            stages["generate"] = round(
+                total_gen - self._t_temporal - self._t_compose - self._t_safety, 3
+            )
             if frame is None:
                 frame = self.last_frame if self.last_frame is not None else self.idle_frame()
         else:
@@ -412,13 +437,15 @@ class BoothApp:
             "mean_stage_ms": {k: round(v / n, 3) for k, v in self._stage_sums.items()},
             "output_frames": getattr(self.output, "frames", None),
             "gen_dropped": self.worker.dropped if self.worker else 0,
+            "safety_blocked_frames": self.safety.blocked_frames if self.safety else 0,
+            "safety_events": self.safety.events if self.safety else 0,
             "state_history": [f"{t.src.value}->{t.dst.value}" for t in self.state.history],
         }
 
     def close(self) -> None:
         if self.worker is not None:
             self.worker.close()
-        for obj in (self.output, self.gen, self.vision, self.source, self.share):
+        for obj in (self.output, self.gen, self.vision, self.source, self.share, self.safety):
             close = getattr(obj, "close", None)
             if callable(close):
                 close()
@@ -433,11 +460,14 @@ class BoothApp:
         cls, cfg: Any, log_path: str | Path | None = None, force_live: bool = False
     ) -> BoothApp:
         from avb.booth.output import open_output
+        from avb.booth.safety import create_gate
         from avb.core.capture import open_source
         from avb.core.vision import Vision
         from avb.gen.factory import create_generator
 
         themes = ThemeLibrary(cfg.themes_dir)
+        # before anything opens a camera or loads a generator: fail closed without classifier
+        safety = create_gate(cfg.safety, cfg.generator, cfg.models_dir, cfg.sync)
         source = open_source(
             cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
         )
@@ -467,4 +497,5 @@ class BoothApp:
             force_live=force_live,
             photos=photos,
             share=share,
+            safety=safety,
         )

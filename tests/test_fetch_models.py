@@ -133,7 +133,9 @@ def test_real_manifest_is_complete() -> None:
     for e in entries:
         assert e["license"], e["id"]
         if e.get("url"):
-            assert len(e["sha256"]) == 64 and e["file"].startswith("mediapipe/"), e["id"]
+            # downloadable = approved, non-generation weights only (generation waits for D-06)
+            assert len(e["sha256"]) == 64 and e["approved"] is True, e["id"]
+            assert e["file"].split("/")[0] in ("mediapipe", "safety"), e["id"]
     ids = {e["id"] for e in entries}
     assert {"mp-pose-full", "mp-selfie-multiclass", "mp-face-landmarker"} <= ids
     policy = check_licenses.Policy.load(ROOT / "tools" / "license_policy.toml")

@@ -84,3 +84,15 @@ license = "Apache-2.0"
 license_url = "https://www.apache.org/licenses/LICENSE-2.0"
 approved = true
 notes = "Face Landmarker 478 pts (optional; identity_proxy, face mask). License per HF model card (checked 2026-12-06)."
+
+[[model]]
+id = "nsfw-vit-int8"
+file = "safety/nsfw_vit_int8.onnx"
+url = "https://huggingface.co/AdamCodd/vit-base-nsfw-detector/resolve/8587de998f441aac03fdd57a85d2e4cb808c7d64/onnx/model_quantized.onnx"
+sha256 = "432763a6899ebc418c55f784b98f90565e5fc694c778d2ffcb0294b12f6a7404"
+size = 88500985
+source = "https://huggingface.co/AdamCodd/vit-base-nsfw-detector"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/AdamCodd/vit-base-nsfw-detector"
+approved = true
+notes = "NSFW classifier for generated frames (SPEC 4.14, T-70, D-27). ViT-base/16 @384, labels 0=sfw 1=nsfw, mean/std 0.5. int8 ONNX export from the same repo. Base google/vit-base-patch16-384 is Apache-2.0. Card says it is weaker on generated images (acc 0.86): threshold tuning is [HUMAN]. Checked 2026-12-06."

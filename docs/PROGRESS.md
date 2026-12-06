@@ -27,12 +27,14 @@
 - T-33「切換 ≤ 1 s」：只改 prompt、強度、權重時是熱更新，很快。換 LoRA 或 ControlNet 組合要重建管線，實機預計要數秒，期間舊主題照常輸出。若要求新主題 1 s 內生效，可以把常用主題預先載入顯存（會佔更多 VRAM）。請決定驗收以「輸出不中斷」或「新主題生效」計。
 
 ## 待人工確認（[HUMAN]）
+- T-70：用實機生成結果（球衣主題）調整 `safety.threshold`。模型偏嚴格，露肩或大面積皮膚也可能被擋；被擋太多時再調高
 - T-12：真人 fixture 上的 MediaPipe 推論（等 T-14）
 - T-52：真人錄影的端到端（`tests/test_app.py::test_cli_headless_on_real_fixtures`，等 T-14）
 - T-51：TouchDesigner 能收到畫面。Windows 用 `uv pip install SpoutGL`，再執行 `avb --output spout`；macOS 用 `uv pip install syphon-python`，再執行 `--output syphon`；NDI 需要先安裝 NDI Runtime 和 `ndi-python`，再執行 `--output ndi`。實機視窗輸出（全螢幕、第二螢幕、旋轉）也要看過一次
 
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
+- T-70：安裝 `onnxruntime-gpu`（取代 onnxruntime）後，量 NSFW 分類器每次檢查的延遲。若 < 10 ms，即時模式可以改成每幀同步檢查（D-27）
 - T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
 - T-42：`tests/test_temporal.py::test_cuda_real_generation_flicker_reduced_40pct`（真實生成的 flicker 降低 ≥ 40%），結果寫入 PROGRESS
 - T-34：`AVB_BENCH_MODEL=<候選模型> AVB_BENCH_CONTROLNETS=<openpose 模型>,<canny 模型> make bench`，把 `reports/bench_gen.json` 印出的表格貼進 PROGRESS；`make test-cuda` 跑 ≥ 20 fps 驗收
@@ -40,6 +42,32 @@
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-70 內容安全  [x]
+- 做了什麼：
+  - `booth/safety.py`：
+    - `SafetyGate` 有兩種模式：inline 每幀檢查；背景模式由 worker 檢查最新一幀。
+    - 判定不安全後，之後 `hold_frames` 幀繼續擋，避免分數在門檻附近跳動時閃出畫面。
+    - 一律 fail closed（分類器出錯當作不安全）。
+    - `OnnxNsfwChecker` 的前處理等同 ViTImageProcessor；`create_gate` 依設定建立 gate。
+  - `BoothApp` 在時間混合之前把關：不安全的幀改用相機裁切圖，走正常合成路徑（會套主題調色），並清空時間混合的歷史。
+  - log 記錄 `safety` / `safety_score` / `stages_ms.safety`；HUD 會顯示 BLOCKED。
+  - 新增設定 `[safety]`（checker / model / threshold / hold_frames / every_n）。
+  - manifest 新增 `nsfw-vit-int8`，`fetch_models.py` 會下載。
+  - 新增依賴 onnxruntime。它的 3.10 wheel 只到 1.23，所以依 Python 版本分別設上下限。
+  - 授權政策 allow 加上 "3-Clause BSD License"（protobuf 的 classifier 寫法，等同 BSD-3）。
+- 量測數字（M4）：
+  - 分類器 int8 在 CPU 上 73 ms / 次；CoreML 292 ms（較慢，不使用）。
+  - 無害圖分數：灰圖 0.147；3 個主題預覽圖 0.011–0.014；合成人形 0.029–0.039。門檻 0.6。
+- 驗收：不安全影像用合成替身（洋紅色整張圖）加上腳本化的檢查器，repo 裡沒有任何不當影像。`tests/test_safety.py` 驗證了：
+  - 被擋的幀與 hold 幀都有 log。
+  - 替身圖從未進入時間混合，也沒有出現在任何輸出幀。
+  - 替換畫面正是相機裁切圖。
+  - 檢查期間沒有呼叫任何寫檔：攔截了 open 寫入模式、cv2.imwrite、Path.write_bytes、PhotoStore.save。
+  - 背景模式不阻塞主迴圈；fail closed；config 驗證。
+  - 真分類器在無害圖上的分數低於門檻（slow 測試，模型存在時執行）。
+- 問題與處理：T-03 的 `test_real_manifest_is_complete` 原本假設可下載的權重都在 `mediapipe/`，這不是 T-03 的驗收條件，而是「生成權重在 D-06 核准前不可下載」的防護。改成：可下載的項目必須 `approved=true`，且資料夾限定 `mediapipe/`、`safety/`，原本的防護意圖不變。
+- 下一輪注意事項：門檻要用實機生成結果調整（模型卡說它在生成圖上偏嚴格）；在 NVIDIA 主機量 onnxruntime-gpu 的延遲，夠快的話即時模式也改成每幀同步檢查。
 
 ## 2026-12-06  T-62 品質評估面板  [x]
 - 做了什麼：

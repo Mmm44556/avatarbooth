@@ -1,6 +1,6 @@
 # Copy to config.toml and edit. Every key is optional; see src/avb/config.py.
 source = "0"
-theme = "default"
+theme = "nebula_comets"
 generator = "passthrough"
 output = "window"
 
@@ -10,10 +10,19 @@ height = 1080
 fps = 30
 
 [gen]
+# must have the aspect of the output content (here 9:16), multiples of 8
 width = 512
-height = 512
+height = 896
 
 [display]
 width = 1080
 height = 1920
 rotate = 0
+
+[photo]
+share_mode = "display_only"  # "lan_qr" stores photos (with consent) and shows a QR code
+retention_hours = 24
+
+[safety]
+checker = "auto"  # real generators require the NSFW classifier (tools/fetch_models.py)
+threshold = 0.6

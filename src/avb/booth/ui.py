@@ -249,12 +249,14 @@ def hud_lines(rec: dict[str, Any]) -> list[str]:
         f"theme {rec.get('theme')}",
         f"total {total:.1f} ms",
     ]
-    for k in ("vision", "conditioning", "generate", "temporal", "composite", "output"):
+    for k in ("vision", "conditioning", "generate", "safety", "temporal", "composite", "output"):
         if k in st:
             lines.append(f"{k} {st[k]:.1f} ms")
     if "gen_latency_ms" in rec:
         skipped = " (skipped)" if rec.get("gen_skipped") else ""
         lines.append(f"gen latency {rec['gen_latency_ms']:.1f} ms{skipped}")
+    if rec.get("safety") == "blocked":
+        lines.append(f"SAFETY BLOCKED (score {rec.get('safety_score', '-')})")
     if "gen_error" in rec:
         lines.append(f"gen error: {str(rec['gen_error'])[:40]}")
     return lines

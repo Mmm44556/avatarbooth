@@ -132,6 +132,17 @@ class PhotoConfig:
 
 
 @dataclass
+class SafetyConfig:
+    # "auto": classifier for every real generator (startup fails without it), none for
+    # passthrough; "onnx": always; "none": disabled explicitly (SPEC 4.14, T-70)
+    checker: str = "auto"
+    model: str = "safety/nsfw_vit_int8.onnx"  # relative to models_dir
+    threshold: float = 0.6  # unsafe probability that blocks a frame ([HUMAN] tuning)
+    hold_frames: int = 15  # keep blocking this many frames after an unsafe verdict
+    every_n: int = 1  # classify every n-th generated frame
+
+
+@dataclass
 class ServerConfig:
     generator: str = "passthrough"
     bind: str = "tcp://127.0.0.1:5555"
@@ -159,6 +170,7 @@ class AppConfig:
     state: StateConfig = field(default_factory=StateConfig)
     photo: PhotoConfig = field(default_factory=PhotoConfig)
     ui: UIConfig = field(default_factory=UIConfig)
+    safety: SafetyConfig = field(default_factory=SafetyConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
     def content_size(self) -> tuple[int, int]:
@@ -177,6 +189,12 @@ class AppConfig:
             raise ConfigError(f"gen.transport must be raw/jpeg/shm, got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):
             raise ConfigError(f"photo.share_mode invalid: {self.photo.share_mode!r}")
+        if self.safety.checker not in ("auto", "onnx", "none"):
+            raise ConfigError(f"safety.checker invalid: {self.safety.checker!r}")
+        if not 0.0 < self.safety.threshold <= 1.0:
+            raise ConfigError("safety.threshold must be within (0, 1]")
+        if self.safety.every_n < 1 or self.safety.hold_frames < 0:
+            raise ConfigError("safety.every_n must be >= 1 and safety.hold_frames >= 0")
         if not 0.0 < self.vision.mask_ema <= 1.0:
             raise ConfigError("vision.mask_ema must be within (0, 1]")
         x0, y0, x1, y1 = self.vision.interaction_zone
