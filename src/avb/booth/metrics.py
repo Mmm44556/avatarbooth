@@ -148,3 +148,55 @@ def ghost_extent(
     dist = cv2.distanceTransform(outside.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     sel = diff & region
     return float(dist[sel].max()) if sel.any() else 0.0
+
+
+# --------------------------------------------------------- identity proxy (SPEC 4.7)
+
+# MediaPipe Face Landmarker (478-point mesh) indices
+FACE_IDX = {
+    "eye_l": 33,
+    "eye_r": 263,
+    "nose_bridge": 168,
+    "nose_tip": 1,
+    "forehead": 10,
+    "chin": 152,
+    "cheek_l": 234,
+    "cheek_r": 454,
+    "mouth_l": 61,
+    "mouth_r": 291,
+    "lip_top": 13,
+    "lip_bottom": 14,
+}
+FACE_FEATURES = ("eye_distance", "nose_length", "mouth_width", "eye_to_mouth", "face_aspect")
+
+
+def face_geometry(lm: np.ndarray) -> np.ndarray:
+    """Scale/rotation/translation invariant face proportions from (478, 2) landmarks:
+    eye distance and mouth width over face width; nose length and eyes-to-mouth over
+    face height; face width over height."""
+    p = {k: np.asarray(lm[i], np.float64) for k, i in FACE_IDX.items()}
+
+    def d(a: np.ndarray, b: np.ndarray) -> float:
+        return float(np.linalg.norm(a - b))
+
+    width = d(p["cheek_l"], p["cheek_r"]) or 1e-9
+    height = d(p["forehead"], p["chin"]) or 1e-9
+    eyes_mid = (p["eye_l"] + p["eye_r"]) / 2
+    mouth_mid = (p["mouth_l"] + p["mouth_r"]) / 2
+    return np.array(
+        [
+            d(p["eye_l"], p["eye_r"]) / width,
+            d(p["nose_bridge"], p["nose_tip"]) / height,
+            d(p["mouth_l"], p["mouth_r"]) / width,
+            d(eyes_mid, mouth_mid) / height,
+            width / height,
+        ]
+    )
+
+
+def identity_proxy(ref_face: np.ndarray, out_face: np.ndarray) -> float:
+    """Mean relative difference of face proportions between the input and the generated
+    face (0 = same proportions). A geometry proxy for "still looks like this person",
+    not face recognition: no identity embedding, no InsightFace."""
+    a, b = face_geometry(ref_face), face_geometry(out_face)
+    return float(np.mean(np.abs(b - a) / np.maximum(np.abs(a), 1e-9)))

@@ -41,6 +41,24 @@
 
 ---
 
+## 2026-12-06  T-62 品質評估面板  [x]
+- 做了什麼：
+  - `tools/eval_panel.py`：對一段影片產出三欄並排影片（輸入裁切 ｜ 原始生成 ｜ 時間穩定後），以及 `index.html`（平均值表、各指標逐幀 SVG 折線）和 `metrics.json`。輸出放在 `reports/eval/…`（git-ignored）。
+  - vision：合成 fixture 自動使用真值；真人影片使用 MediaPipe。
+  - `booth/metrics.py` 新增 `face_geometry` / `identity_proxy`：從 MediaPipe 臉部 478 點算 5 個不受平移、旋轉、縮放影響的比例（眼距 / 臉寬、鼻長 / 臉高、嘴寬 / 臉寬、眼到嘴 / 臉高、臉寬 / 臉高），取相對差異的平均。這是代理指標，不是人臉辨識，不用 InsightFace。輸入、原始生成、處理後三路各用一個 Face Landmarker（VIDEO 模式有狀態）。
+- 測試：
+  - 指標已知值：
+    - 臉部比例 [0.5, 0.25, 0.375, 0.4, 0.8]。
+    - 相似變換後差異 0；眼距 +20% 時 identity_proxy = 0.04。
+    - 整體差 10 時 flicker 和 warp_error 都是 10。
+  - 合成 fixture 跑 30 幀：網頁、JSON、影片都產出（幀數、三欄尺寸正確）；幾何假人沒有臉，所以 identity 為空。
+  - CLI。
+  - `make check` 320 passed、9 skipped。
+- 問題與處理：
+  - 直式 9:16 裁切套在橫式 640×360 的合成影片上只有 202 px 寬，前段兩人都在裁切框外，遮罩是空的。這是合成影片和直式輸出不匹配，不是 bug；測試改用和影片相同的橫式生成尺寸。
+  - 沒有加雜訊時，Passthrough 本身幾乎不閃，穩定後的 flicker 不一定更低；flicker 降幅的驗收屬於 T-42（有加雜訊）。
+- 人工事項：真人錄影（T-14）到位後，用面板比較各主題的 strength 等參數；identity_proxy 要搭配人工評估。
+
 ## 2026-12-06  T-61 分享模式  [x]
 - 做了什麼：
   - `booth/share.py` 的 `ShareServer`：標準庫 `ThreadingHTTPServer`。
