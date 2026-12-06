@@ -54,7 +54,8 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 
 | 項目 | 用途 | 授權 | 狀態 |
 |---|---|---|---|
-| numpy, scipy, opencv-python | 影像處理、光流 | BSD / Apache-2.0 | ✅ |
+| numpy, scipy | 影像處理 | BSD | ✅ |
+| opencv-contrib-python | 影像處理、光流、影片讀寫、相機 | Apache-2.0（wheel 內含 FFmpeg 動態函式庫，LGPL-2.1，未修改、動態連結） | ✅（FFmpeg 條款見 PROGRESS 待人工決定） |
 | MediaPipe 模型權重（pose / segmenter / face） | 姿態、分割、臉部 landmark | Apache-2.0（HF 模型卡，見 D-12） | ✅ |
 | mediapipe（Python 套件） | 推論 | Apache-2.0 | T-12 確認 |
 | pyzmq | 生成伺服器通訊 | BSD（libzmq 為 MPL-2.0） | T-21 確認 |

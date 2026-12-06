@@ -25,7 +25,7 @@
 
 ## M1 相機與視覺
 
-### [ ] T-10 FrameSource
+### [x] T-10 FrameSource
 - deps：T-01
 - 做什麼：SPEC 4.1。
 - 驗收：程式產生的測試影片讀回幀數與時間戳正確；無相機時 `WebcamSource` 回報清楚錯誤。

@@ -18,6 +18,7 @@
 - [ ] 主題美術：自創隊伍、背景圖、疊加框
 
 ## 待人工決定
+- OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；請在 T-71 合規清單一併確認。
 - D-06 基底模型與 LoRA（T-30 完成比較表後）
 - D-09 拍照分享方式
 
@@ -25,6 +26,13 @@
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 
 ---
+
+## 2026-12-06  T-10 FrameSource  [x]
+- 做了什麼：`src/avb/core/capture.py`：`FrameSource` Protocol、`VideoSource(path, loop, realtime)`、`ImageSequenceSource`、`WebcamSource`、`open_source(spec)`（數字 = 相機、資料夾 = 圖片序列、其他 = 影片）。輸出一律 RGB uint8。串流結束回 `None`；相機打不開或中途斷線丟 `CaptureError`，這樣呼叫端分得出「播完」和「壞掉」，重連留給 T-81。相機會套用解析度與 fps，有設定時也套用手動曝光與白平衡；驅動不接受的設定記在 `unsupported`。
+- 依賴：加入 `opencv-contrib-python`（5.1.0）。選 contrib 版是因為 `mediapipe` 1.3.0 依賴它；同時裝 `opencv-python` 會和它搶同一個 `cv2` 模組。
+- 實驗確認（OpenCV 5.1、FFmpeg 後端、macOS）：`read()` 之後讀 `CAP_PROP_POS_MSEC`，得到的是剛讀到那一幀的 PTS（0, 33.33, 66.67…）。後端回傳的 PTS 不遞增時，改用幀序 / fps。
+- 驗收：程式產生的 mp4v（30 fps）與 MJPG（25 fps）影片讀回幀數正確、時間戳 = round(i·1000/fps)、幀的順序與 RGB 色序都正確。loop 時 id 與時間戳持續遞增；realtime 用假時鐘驗證照 PTS 節奏。無相機時錯誤訊息是 `cannot open camera N: ...`，並依平台提示權限或裝置問題。`make check` 69 passed。
+- 下一輪注意事項：`[HUMAN]` 真相機的手動曝光與白平衡效果，要等實機時確認（macOS AVFoundation 多半不支援這些屬性，會出現在 `unsupported`）。
 
 ## 2026-12-06  T-03 模型下載工具  [x]
 - 做了什麼：`tools/fetch_models.py` 依 `models/manifest.toml` 下載並驗證 sha256。先寫到同資料夾的暫存檔，hash 對了才 rename，中斷或 hash 不符都不會留下壞檔。已存在且 hash 正確就略過；已存在但 hash 錯會重新下載；沒有 url 的條目（生成模型，等 D-06）直接略過。支援 `--only ID`。manifest 加入 6 個 MediaPipe 模型：pose full / lite / heavy、selfie multiclass、selfie segmenter、face landmarker。下載網址用版本號 `/1/` 而不是 `latest`，hash 才不會變。
