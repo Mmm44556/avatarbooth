@@ -38,6 +38,28 @@
 
 ---
 
+## 2026-12-06  T-40 主題系統  [x]
+- 做了什麼：
+  - `booth/theme.py`：`theme.toml` 的 schema 檢查。
+    - 未知欄位、型別錯誤、範圍錯誤、缺少必填欄位，錯誤訊息都會指出檔案路徑和 `generation.strength` 這類點分欄位名。
+    - 也會檢查 ControlNet 種類、LoRA 檔案是否存在、版面圖片（`person_on_plate` 一定要有背景；疊加框一定要有 alpha 通道）。
+    - 輸出 `Theme`（包含 `ThemeParams`、`Look`、背景 / 疊加框 / 縮圖）。
+  - 負面提示詞一律以品牌安全詞開頭（logo、text、watermark、brand、sponsor、emblem、crest 等），主題自己的負面詞接在後面。
+  - 禁用詞：`themes/_blocklist.txt`，由人工維護，先放了常見運動品牌、贊助商、聯賽、球會、球員，含中文。
+    - 掃描主題資料夾中的 toml / txt / md 內容和所有檔名。
+    - 比對不分大小寫，空白、`-`、`_`、`.` 視為相同。
+    - 英文詞只比對完整單字（pumpkin 不會中 puma）；中文用子字串比對。
+  - `ThemeLibrary`：載入全部主題、`next_id` 左右切換、`poll()` 熱重載（依 mtime；修改禁用詞表也會觸發）。改壞時保留舊版並記錄錯誤，直到檔案再次修改才重試。每次重載 `params_version` +1。
+  - 3 個自創示範主題：
+    - Nebula Comets FC（紫夜，person_on_plate）
+    - Jade Tide FC（青白，person_on_plate）
+    - Ember Foxes FC（橘黑，full_frame，pose + canny）
+    - 圖片由 `tools/make_demo_themes.py` 用幾何圖形畫成：漸層天空、看台、透視球場、記分板疊加框、虛構盾形徽章。程式結果可重現，每個主題約 180–200 KB。
+  - `config.theme` 預設改成 `nebula_comets`，原本的 `default` 資料夾不存在。
+- 測試：16 種驗證錯誤逐一確認訊息；版面檔案規則；禁用詞比對（大小寫、分隔符、中文、不誤判）；toml、其他文字檔、檔名命中時都會失敗；熱重載（修改、改壞、修好、新增）；示範主題合法且不含禁用詞；圖片可重現。`make check` 225 passed、7 skipped。
+- 人工事項：禁用詞表只是起點；圖片內容（例如徽章長得像真實隊徽）無法自動檢查，仍需依 SPEC 7 做主題審核。
+- 下一輪注意事項：T-41 合成器使用 `Theme.mode`、`look.feather_px`、`look.rim_light`、`background`、`overlay`；鏡像最後才做。
+
 ## 2026-12-06  T-35 StreamDiffusionV2 實驗（拆分；T-35.a 完成）  [~]
 - 做了什麼：查證 StreamDiffusionV2 的授權與介面（clone @6961a5c、HF API、CausVid LICENSE），結果記在 D-22。
 - 發現：

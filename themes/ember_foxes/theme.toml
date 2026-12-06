@@ -1,0 +1,25 @@
+# Fictional team. Images drawn by tools/make_demo_themes.py.
+name = "Ember Foxes FC"
+description = "Dusk derby in orange and black; whole frame re-imagined."
+mode = "full_frame"
+
+[generation]
+prompt = "a football player wearing a plain orange and black jersey with no logos, athletic, stadium at dusk, warm light, cinematic, detailed face"
+negative_prompt = "deformed hands, extra limbs"
+strength = 0.55
+seed = 1234
+steps = 2
+controls = ["pose", "canny"]
+
+[[generation.controlnet]]
+kind = "pose"
+weight = 0.8
+
+[[generation.controlnet]]
+kind = "canny"
+weight = 0.4
+
+[look]
+tint = [235, 110, 30]
+tint_strength = 0.1
+feather_px = 10

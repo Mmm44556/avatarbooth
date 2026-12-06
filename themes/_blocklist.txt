@@ -1,0 +1,78 @@
+# Brand-safety blocklist (T-40). Maintained by a human; one term per line, '#' comments.
+# A theme fails validation when any term appears in its text files or file names.
+# Matching ignores case and treats space / - / _ / . alike; ASCII terms match whole words.
+# This is a starting list, not complete: theme review (SPEC 7) is still required.
+
+# sportswear / kit makers
+adidas
+nike
+puma
+umbro
+kappa
+new balance
+under armour
+mizuno
+asics
+hummel
+joma
+macron
+le coq sportif
+diadora
+# common kit sponsors
+fly emirates
+emirates
+qatar airways
+etihad
+spotify
+# competitions / governing bodies
+fifa
+uefa
+premier league
+champions league
+la liga
+laliga
+bundesliga
+serie a
+ligue 1
+mls
+# clubs
+real madrid
+barcelona
+fc barcelona
+manchester united
+man united
+manchester city
+man city
+liverpool
+chelsea
+arsenal
+tottenham
+juventus
+ac milan
+inter milan
+bayern
+borussia dortmund
+paris saint germain
+psg
+# players
+messi
+ronaldo
+mbappe
+mbappé
+haaland
+neymar
+# 中文
+耐吉
+愛迪達
+皇家馬德里
+巴塞隆納
+巴薩
+曼聯
+曼城
+利物浦
+拜仁
+尤文圖斯
+梅西
+C羅
+姆巴佩
+哈蘭德

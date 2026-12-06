@@ -128,7 +128,7 @@ class ServerConfig:
 @dataclass
 class AppConfig:
     source: str = "0"
-    theme: str = "default"
+    theme: str = "nebula_comets"
     generator: str = "passthrough"
     output: str = "window"
     headless: bool = False

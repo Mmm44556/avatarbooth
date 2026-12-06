@@ -1,0 +1,23 @@
+# Fictional team. Images drawn by tools/make_demo_themes.py.
+name = "Nebula Comets FC"
+description = "Night match under violet skies."
+mode = "person_on_plate"
+
+[generation]
+prompt = "a football player wearing a plain deep violet jersey with silver trim and no logos, athletic, stadium floodlights at night, photorealistic, detailed face"
+negative_prompt = "deformed hands, extra limbs"
+strength = 0.5
+guidance_scale = 1.0
+seed = 42
+steps = 2
+controls = ["pose"]
+
+[[generation.controlnet]]
+kind = "pose"
+weight = 0.8
+
+[look]
+tint = [70, 40, 160]
+tint_strength = 0.12
+feather_px = 8
+rim_light = 0.3
