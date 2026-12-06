@@ -18,7 +18,7 @@
 - 做什麼：`tools/check_licenses.py`：讀已安裝套件授權，遇到 GPL/AGPL/NC/未知就失敗（允許清單寫在設定檔）；另檢查 `models/manifest.toml`（每個權重檔的來源、授權、核准狀態），未核准的權重不能被預設設定引用。加入 `make check`。
 - 驗收：工具在乾淨環境通過；人為加入一個 NC 授權條目時失敗並指出是哪一個。
 
-### [ ] T-03 模型下載工具
+### [x] T-03 模型下載工具
 - deps：T-02
 - 做什麼：`tools/fetch_models.py` 依 `models/manifest.toml` 下載 MediaPipe 模型（pose、segmenter、face landmarker），驗證 sha256；生成模型項目先留空，等 D-06 核准後補。
 - 驗收：重複執行不重複下載；hash 不符時報錯；manifest 每一項都有授權欄位。

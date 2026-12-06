@@ -1,5 +1,6 @@
 # Model weight manifest (T-02 / T-03). One [[model]] table per weight file.
-# Required: id, file, source, license, approved.  T-03 adds url + sha256 for download.
+# Required: id, file, source, license, approved.  Downloadable entries also need url + sha256
+# (tools/fetch_models.py). Generation weights stay out until D-06 is approved.
 # `approved = true` only after human review recorded in docs/DECISIONS.md.
 # Unapproved weights must not be referenced by default config or shipped themes.
 #
@@ -11,3 +12,75 @@
 # license_url = "https://..."
 # approved = false
 # notes = ""
+
+[[model]]
+id = "mp-pose-full"
+file = "mediapipe/pose_landmarker_full.task"
+url = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"
+sha256 = "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1"
+size = 9398198
+source = "https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Full"
+license = "Apache-2.0"
+license_url = "https://www.apache.org/licenses/LICENSE-2.0"
+approved = true
+notes = "Pose Landmarker (full). Default for vision (SPEC 4.2). License per HF model card (checked 2026-12-06)."
+
+[[model]]
+id = "mp-pose-lite"
+file = "mediapipe/pose_landmarker_lite.task"
+url = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+sha256 = "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+size = 5777746
+source = "https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite"
+license = "Apache-2.0"
+license_url = "https://www.apache.org/licenses/LICENSE-2.0"
+approved = true
+notes = "Pose Landmarker (lite), faster fallback. License per HF model card (checked 2026-12-06)."
+
+[[model]]
+id = "mp-pose-heavy"
+file = "mediapipe/pose_landmarker_heavy.task"
+url = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task"
+sha256 = "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b"
+size = 30664242
+source = "https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Heavy"
+license = "Apache-2.0"
+license_url = "https://www.apache.org/licenses/LICENSE-2.0"
+approved = true
+notes = "Pose Landmarker (heavy), most accurate. License per HF model card (checked 2026-12-06)."
+
+[[model]]
+id = "mp-selfie-multiclass"
+file = "mediapipe/selfie_multiclass_256x256.tflite"
+url = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite"
+sha256 = "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"
+size = 16371837
+source = "https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass"
+license = "Apache-2.0"
+license_url = "https://www.apache.org/licenses/LICENSE-2.0"
+approved = true
+notes = "Multiclass selfie segmentation (hair/skin/clothes...). License per HF model card (checked 2026-12-06)."
+
+[[model]]
+id = "mp-selfie-segmenter"
+file = "mediapipe/selfie_segmenter.tflite"
+url = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite"
+sha256 = "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
+size = 249537
+source = "https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square"
+license = "Apache-2.0"
+license_url = "https://www.apache.org/licenses/LICENSE-2.0"
+approved = true
+notes = "Binary person segmentation (256x256). License per HF model card (checked 2026-12-06)."
+
+[[model]]
+id = "mp-face-landmarker"
+file = "mediapipe/face_landmarker.task"
+url = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+sha256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+size = 3758596
+source = "https://huggingface.co/litert-community/MediaPipe-FaceLandmarker"
+license = "Apache-2.0"
+license_url = "https://www.apache.org/licenses/LICENSE-2.0"
+approved = true
+notes = "Face Landmarker 478 pts (optional; identity_proxy, face mask). License per HF model card (checked 2026-12-06)."

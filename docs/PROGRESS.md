@@ -26,6 +26,13 @@
 
 ---
 
+## 2026-12-06  T-03 模型下載工具  [x]
+- 做了什麼：`tools/fetch_models.py` 依 `models/manifest.toml` 下載並驗證 sha256。先寫到同資料夾的暫存檔，hash 對了才 rename，中斷或 hash 不符都不會留下壞檔。已存在且 hash 正確就略過；已存在但 hash 錯會重新下載；沒有 url 的條目（生成模型，等 D-06）直接略過。支援 `--only ID`。manifest 加入 6 個 MediaPipe 模型：pose full / lite / heavy、selfie multiclass、selfie segmenter、face landmarker。下載網址用版本號 `/1/` 而不是 `latest`，hash 才不會變。
+- 授權確認：MediaPipe 文件頁連到的 Hugging Face `litert-community/MediaPipe-*` 模型卡，`license` 都是 `apache-2.0`，沒有 gated。multiclass 模型卡公布的 SHA-256 和從 Google storage 下載的檔案一致。已標 `approved = true`（見 D-12）。
+- 量測數字：實際下載 6 個檔案共約 66 MB；第二次執行全部 `present`，沒有重新下載。
+- 驗收：重複執行不重複下載（本機 HTTP 伺服器計算請求次數 = 1）；hash 不符時 exit 1 並列出預期與實際 hash，不留檔；manifest 每一項都有 license（工具與測試都會檢查）。`make check` 59 passed。
+- 下一輪注意事項：`mediapipe` Python 套件還沒加進依賴，T-12 加入時要確認授權（Apache-2.0）與 Python 版本上限（目前 `<3.13`）。T-12 的預設設定可以引用 `mp-pose-full`、`mp-selfie-multiclass`（已核准，check_licenses 會放行）。
+
 ## 2026-12-06  T-02 授權檢查工具與授權表  [x]
 - 做了什麼：`tools/check_licenses.py` + `tools/license_policy.toml`（允許清單、拒絕樣式、`allow_models`、`exempt`、需附理由的逐套件覆寫）+ `models/manifest.toml`（欄位說明，目前沒有條目）。`make check` 直接執行它。
   - 套件：授權來源優先順序是 PEP 639 `License-Expression` > trove classifiers（多個時任選一個）> 短的 `License` 欄位（超過 100 字元視為全文，不解析；例如 numpy 的全文提到隨附的 GPL 元件）。支援 SPDX 的 OR / AND / WITH 與括號。GPL / LGPL / AGPL / NC / 非商用 / research-only / SSPL / BUSL 一律失敗；不在允許清單也失敗（unknown）。

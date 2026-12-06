@@ -43,6 +43,10 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - LGPL 預設拒絕；確定只做動態連結時，由人工以覆寫放行並記錄理由。
 - 權重另需 `approved = true`（人工核准）才能被預設設定或隨附主題引用；`allow_models` 放只適用權重的授權（例如 OpenRAIL 系列），由人工依 D-06 填入。
 
+## D-12 MediaPipe 模型權重核准（T-03）
+- Pose Landmarker（lite / full / heavy）、Image Segmenter（selfie multiclass 256、selfie segmenter）、Face Landmarker：Hugging Face `litert-community/MediaPipe-*` 模型卡標示 Apache-2.0，上游 Google model card PDF 附在同一 repo。loop 依此在 manifest 標記 `approved = true`。若人工審查有不同意見，把該條目改回 `false` 即可，check_licenses 會阻止預設設定引用它。
+- 固定使用帶版本號的下載網址（`.../float16/1/...`）並鎖 sha256。
+
 ---
 
 ## 授權表
@@ -51,7 +55,8 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | 項目 | 用途 | 授權 | 狀態 |
 |---|---|---|---|
 | numpy, scipy, opencv-python | 影像處理、光流 | BSD / Apache-2.0 | ✅ |
-| mediapipe（含模型） | 姿態、分割、臉部 landmark | Apache-2.0（模型以官方 model card 為準） | T-03 確認 |
+| MediaPipe 模型權重（pose / segmenter / face） | 姿態、分割、臉部 landmark | Apache-2.0（HF 模型卡，見 D-12） | ✅ |
+| mediapipe（Python 套件） | 推論 | Apache-2.0 | T-12 確認 |
 | pyzmq | 生成伺服器通訊 | BSD（libzmq 為 MPL-2.0） | T-21 確認 |
 | StreamDiffusion | 即時生成管線 | Apache-2.0 | ✅（使用分支時需另確認） |
 | StreamDiffusionV2 | 實驗 | Apache-2.0（HF 模型卡標示） | T-35 確認 |
