@@ -45,7 +45,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tools"]
+pythonpath = ["src", "tools"]
 markers = [
     "slow: long-running tests (skipped by make test-fast)",
     "cuda: requires an NVIDIA GPU with CUDA (auto-skipped when unavailable)",

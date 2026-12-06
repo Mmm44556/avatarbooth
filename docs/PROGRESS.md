@@ -13,6 +13,7 @@
 ---
 
 ## 待人工處理
+- [ ] 開發機：專案在 iCloud 同步的 Desktop，會干擾 `.venv`（見 T-11 紀錄）。建議移到非同步資料夾，並升級 uv（目前 0.6.8）
 - [ ] 準備 NVIDIA 生成主機或雲端 GPU（RTX 4090 等級），供 `[CUDA]` 任務驗證
 - [ ] T-14：錄製真人 fixtures（記錄當事人同意）
 - [ ] 主題美術：自創隊伍、背景圖、疊加框
@@ -26,6 +27,21 @@
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 
 ---
+
+## 2026-12-06  T-11 合成 fixtures 產生器  [x]
+- 做了什麼：`tools/make_synthetic_fixtures.py`（`make fixtures`）。4 個情境：`enter_exit`（進場、停留、離場）、`crossing`（兩人交錯，近的遮住遠的）、`approach`（走近鏡頭直到被畫面切到再退回）、`three_people`（三人先後進場、交錯、一人離開）。640×360、30 fps。每個情境輸出：
+  - `.avi`：FFV1 無損影片。實驗確認 FFV1 / png / HFYU 讀回與寫入 bit-exact，mp4v / MJPG / avc1 有損。
+  - `.json`：每幀每人的 `id`、`bbox`（x0,y0,x1,y1，x1/y1 不含；完整人形裁到畫面內，不因遮擋縮小）、`area`、`visible_area`、`occluded`、`truncated`、`scale`。
+  - `_labels.npz`：每幀 label map，0 = 背景，k = 第 k-1 人遮擋後的可見像素。
+  
+  `load_fixture()` / `Fixture.person_mask()` 給之後的測試用。真值和影片出自同一次點陣化，所以是像素級精確。產出檔不進 git；測試用 session fixture `synthetic_dir` 在暫存資料夾產生（約 1.5 s）。
+- 驗收：影片、JSON、label 都能載入且長度一致。像素檢查：遮罩外的像素 = 背景（完全相等）；遮罩內的像素都 ≠ 背景，而且一定是該人的頭色或身體色；可見像素都在 bbox 內；沒被遮擋時 bbox 正好是緊框。另外檢查情境真的包含進場、離場、交錯（左右順序對調而且有遮擋）、靠近鏡頭（面積 > 4 倍、truncated）、三人。重新產生的結果 bit-exact 相同。`make check` 80 passed。
+- 問題與處理：開發機環境問題，跟程式無關。專案在 iCloud 同步的 `~/Desktop`，`.venv` 裡的 `_editable_impl_avb.pth`、`_virtualenv.pth` 一直被設回 macOS `hidden` 旗標（清掉後幾秒內又出現；新建的檔案不會），而 Python 3.10.18 會略過 hidden 的 .pth，造成 `import avb` 失敗、`make check` 紅燈。處理方式：
+  1. venv 移到 `.venv.nosync`，`.venv` 改成指向它的 symlink。
+  2. `tools/venv_fix.py`（`make check` 第一步）把仍是 hidden 的 .pth 換成新檔（換掉 inode；原地 chflags 會被改回去）。
+  3. pytest `pythonpath` 加上 `src`，測試不再依賴 .pth。
+  4. `.gitignore` 的 `.venv/` 改成 `.venv`（symlink 不吃結尾斜線）。
+- 下一輪注意事項：若在別台機器出現 `ModuleNotFoundError: avb`，先跑 `make venv-fix`。建議人工把 uv 升級（目前 0.6.8），並考慮把專案移出 iCloud 同步資料夾。
 
 ## 2026-12-06  T-10 FrameSource  [x]
 - 做了什麼：`src/avb/core/capture.py`：`FrameSource` Protocol、`VideoSource(path, loop, realtime)`、`ImageSequenceSource`、`WebcamSource`、`open_source(spec)`（數字 = 相機、資料夾 = 圖片序列、其他 = 影片）。輸出一律 RGB uint8。串流結束回 `None`；相機打不開或中途斷線丟 `CaptureError`，這樣呼叫端分得出「播完」和「壞掉」，重連留給 T-81。相機會套用解析度與 fps，有設定時也套用手動曝光與白平衡；驅動不接受的設定記在 `unsupported`。

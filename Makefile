@@ -1,6 +1,11 @@
-.PHONY: check lint format test test-fast test-cuda licenses bench
+.PHONY: check lint format test test-fast test-cuda licenses bench fixtures venv-fix
 
-check: lint licenses test
+check: venv-fix lint licenses test
+
+# macOS: older uv can leave .pth files in .venv with the UF_HIDDEN flag, which recent
+# Python patch releases skip (then `import avb` fails). No-op on other platforms.
+venv-fix:
+	uv run python tools/venv_fix.py
 
 lint:
 	uv run ruff check .
@@ -22,5 +27,8 @@ test-cuda:
 licenses:
 	uv run python tools/check_licenses.py
 
-bench:
+fixtures: venv-fix
+	uv run python tools/make_synthetic_fixtures.py
+
+bench: venv-fix
 	uv run python tools/bench.py

@@ -22,3 +22,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if "cuda" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def synthetic_dir(tmp_path_factory: pytest.TempPathFactory):
+    """All synthetic scenarios (T-11), generated once per test session."""
+    import make_synthetic_fixtures as msf
+
+    out = tmp_path_factory.mktemp("synthetic")
+    for name in msf.SCENARIOS:
+        msf.write_fixture(name, out)
+    return out
