@@ -1,0 +1,394 @@
+"""The booth pipeline (T-52): source -> vision -> state -> conditioning -> generation ->
+temporal -> compositor -> output, with a JSON log line per frame.
+
+Threads:
+- a reader thread runs the source and Vision (MediaPipe) and hands frames over through a
+  small queue, so vision for frame t+1 overlaps the rest of the pipeline for frame t.
+  ``sync`` (headless, deterministic): the queue blocks and every frame is processed in
+  order. Live: when the main loop falls behind, the oldest frame is dropped.
+- ``sync``: generation runs inline, so frame t's output always shows generation t.
+  Live: a :class:`GenWorker` keeps only the newest request; the main loop composes the
+  newest finished result with the conditioning (mask, crop input) of *that* request, so
+  masks always match the generated image they cut.
+
+Images never touch the disk here: the log holds numbers only, and a captured photo stays
+in memory (``last_capture``) until the photo module (T-60) stores it with consent.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import json
+import queue
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from avb.booth.compositor import Compositor
+from avb.booth.conditioning import Conditioned, Conditioner
+from avb.booth.state import Action, BoothStateMachine, State
+from avb.booth.temporal import TemporalStabilizer
+from avb.booth.theme import Theme, ThemeLibrary
+from avb.booth.upscale import Upscaler
+from avb.core.types import GenRequest, GenResult, VisionResult
+from avb.gen.base import GenerationError, Generator
+
+ACTIVE = (State.LIVE, State.CONSENT, State.COUNTDOWN, State.CAPTURE, State.SHARE)
+_STOP = object()
+
+
+class GenWorker:
+    """Background generation with latest-request-wins semantics (live mode)."""
+
+    def __init__(self, gen: Generator) -> None:
+        self.gen = gen
+        self._lock = threading.Condition()
+        self._pending: tuple[GenRequest, Any] | None = None
+        self._result: tuple[GenResult, Any] | None = None
+        self.error: str | None = None
+        self.dropped = 0
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, name="avb-gen", daemon=True)
+        self._thread.start()
+
+    def submit(self, req: GenRequest, context: Any) -> None:
+        with self._lock:
+            if self._pending is not None:
+                self.dropped += 1  # the generator is busy: an older request is replaced
+            self._pending = (req, context)
+            self._lock.notify()
+
+    def latest(self) -> tuple[GenResult, Any] | None:
+        with self._lock:
+            return self._result
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                while self._pending is None and not self._stop:
+                    self._lock.wait()
+                if self._stop:
+                    return
+                req, ctx = self._pending  # type: ignore[misc]
+                self._pending = None
+            try:
+                res = self.gen.generate(req)
+                with self._lock:
+                    self._result = (res, ctx)
+                    self.error = None
+            except GenerationError as e:
+                with self._lock:
+                    self.error = str(e)
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop = True
+            self._lock.notify()
+        self._thread.join(2)
+
+
+class BoothApp:
+    def __init__(
+        self,
+        cfg: Any,
+        *,
+        source: Any,
+        vision: Any,
+        generator: Generator,
+        output: Any,
+        themes: ThemeLibrary,
+        log_path: str | Path | None = None,
+        force_live: bool = False,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self.cfg = cfg
+        self.source, self.vision, self.gen, self.output = source, vision, generator, output
+        self.themes = themes
+        self.sync = bool(cfg.sync)
+        self.force_live = force_live  # benchmarks: run the generation path every frame
+        self.clock = clock
+        cw, ch = cfg.content_size()
+        c = cfg.conditioning
+        self.conditioner = Conditioner(
+            cfg.gen.width,
+            cfg.gen.height,
+            controls=("pose",),
+            margin=c.margin,
+            crop_omega=c.crop_omega,
+            canny_low=c.canny_low,
+            canny_high=c.canny_high,
+            landmark_alpha=c.landmark_alpha,
+        )
+        self.stabilizer = TemporalStabilizer()
+        self.compositor = Compositor(cw, ch, mirror=cfg.mirror, upscale=Upscaler())
+        self.state = BoothStateMachine.from_config(cfg.state)
+        self.worker = None if self.sync else GenWorker(generator)
+        self.theme: Theme | None = None
+        self.gen_healthy = True
+        self.pending_keys: list[str] = []
+        self.last_capture: np.ndarray | None = None
+        self.last_frame: np.ndarray | None = None
+        self.quit = False
+        self.frames = 0
+        self._log = open(log_path, "w", encoding="utf-8") if log_path else None  # noqa: SIM115
+        self._stage_sums: dict[str, float] = {}
+        self._dark = np.zeros((ch, cw, 3), np.uint8)
+        self.set_theme(cfg.theme)
+
+    # ------------------------------------------------------------------ themes
+
+    def set_theme(self, theme_id: str) -> None:
+        theme = self.themes.get(theme_id)
+        # color grading is the compositor's job: the generator gets no tint (no double grade)
+        params = dataclasses.replace(theme.params, tint=None, tint_strength=0.0)
+        self.gen.load_theme(params)
+        self.compositor.set_theme(theme)
+        controls = tuple(k for k in theme.controls if k != "depth" or self.conditioner.depth)
+        self.conditioner.controls = controls
+        self.stabilizer.reset()
+        self.theme = theme
+
+    def _apply(self, actions: list[Action]) -> list[str]:
+        done = []
+        for a in actions:
+            assert self.theme is not None
+            if a in (Action.NEXT_THEME, Action.PREV_THEME):
+                step = 1 if a is Action.NEXT_THEME else -1
+                self.set_theme(self.themes.next_id(self.theme.id, step))
+            elif a is Action.RESET_TEMPORAL:
+                self.stabilizer.reset()
+            elif a is Action.CAPTURE_PHOTO:
+                # the composed output without UI; stored only via the photo module (T-60)
+                self.last_capture = None if self.last_frame is None else self.last_frame.copy()
+            done.append(a.value)
+        return done
+
+    # -------------------------------------------------------------------- frame
+
+    def idle_frame(self) -> np.ndarray:
+        return self.compositor.compose_empty()
+
+    def _generate(self, cond: Conditioned, fid: int, ts: int) -> tuple[np.ndarray | None, dict]:
+        assert self.theme is not None
+        req = GenRequest(
+            fid, ts, cond.image, cond.control, self.theme.id, self.theme.params.params_version
+        )
+        info: dict[str, Any] = {}
+        if self.worker is None:
+            try:
+                res = self.gen.generate(req)
+            except GenerationError as e:
+                self.gen_healthy = False
+                info["gen_error"] = str(e)
+                return None, info
+            self.gen_healthy = True
+            info.update(gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped)
+            return self._finish(res, cond), info
+        self.worker.submit(req, cond)
+        if self.worker.error:
+            self.gen_healthy = False
+            info["gen_error"] = self.worker.error
+        latest = self.worker.latest()
+        if latest is None:
+            return None, info
+        res, ctx = latest
+        self.gen_healthy = self.worker.error is None
+        info.update(
+            gen_frame=res.frame_id, gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped
+        )
+        return self._finish(res, ctx), info
+
+    def _finish(self, res: GenResult, cond: Conditioned) -> np.ndarray:
+        t0 = self.clock()
+        stable = self.stabilizer(res.image, cond.image)
+        t1 = self.clock()
+        out = self.compositor.compose(stable, cond.mask)
+        self._t_temporal, self._t_compose = (t1 - t0) * 1000, (self.clock() - t1) * 1000
+        return out
+
+    def process(
+        self, fid: int, ts: int, rgb: np.ndarray, vis: VisionResult, t_vision_ms: float
+    ) -> dict[str, Any]:
+        t0 = self.clock()
+        stages: dict[str, float] = {"vision": round(t_vision_ms, 3)}
+        step = self.state.update(vis, self.gen_healthy, self.pending_keys)
+        self.pending_keys = []
+        actions = self._apply(step.actions)
+        t1 = self.clock()
+        stages["state"] = round((t1 - t0) * 1000, 3)
+
+        info: dict[str, Any] = {}
+        frame: np.ndarray | None = None
+        active = self.force_live or self.state.state in ACTIVE
+        if self.state.state is State.MAINTENANCE and not self.force_live:
+            frame = self._dark
+            self._probe_generator()
+        elif active:
+            tc = self.clock()
+            cond = self.conditioner(rgb, vis)
+            stages["conditioning"] = round((self.clock() - tc) * 1000, 3)
+            self._t_temporal = self._t_compose = 0.0
+            tg = self.clock()
+            frame, info = self._generate(cond, fid, ts)
+            total_gen = (self.clock() - tg) * 1000
+            stages["temporal"] = round(self._t_temporal, 3)
+            stages["composite"] = round(self._t_compose, 3)
+            stages["generate"] = round(total_gen - self._t_temporal - self._t_compose, 3)
+            if frame is None:
+                frame = self.last_frame if self.last_frame is not None else self.idle_frame()
+        else:
+            tc = self.clock()
+            frame = self.idle_frame()
+            stages["composite"] = round((self.clock() - tc) * 1000, 3)
+        self.last_frame = frame
+
+        to = self.clock()
+        keys = self.output.write(frame, ts)
+        stages["output"] = round((self.clock() - to) * 1000, 3)
+        if "quit" in keys:
+            self.quit = True
+        self.pending_keys = [k for k in keys if k in ("photo", "yes", "no", "next", "prev")]
+        stages["total"] = round((self.clock() - t0) * 1000 + t_vision_ms, 3)
+
+        for k, v in stages.items():
+            self._stage_sums[k] = self._stage_sums.get(k, 0.0) + v
+        self.frames += 1
+        rec: dict[str, Any] = {
+            "frame_id": fid,
+            "timestamp_ms": ts,
+            "state": self.state.state.value,
+            "persons": len(vis.persons),
+            "theme": self.theme.id if self.theme else None,
+            "stages_ms": stages,
+            **info,
+        }
+        if step.transitions:
+            rec["transitions"] = [
+                f"{t.src.value}->{t.dst.value}:{t.reason}" for t in step.transitions
+            ]
+        if actions:
+            rec["actions"] = actions
+        if self._log is not None:
+            self._log.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return rec
+
+    def _probe_generator(self) -> None:
+        try:
+            self.gen_healthy = bool(self.gen.health().get("ok", True))
+        except Exception:  # noqa: BLE001 - an unreachable generator is simply unhealthy
+            self.gen_healthy = False
+        if self.gen_healthy and self.worker is not None:
+            self.worker.error = None
+
+    # ---------------------------------------------------------------------- run
+
+    def _reader(self, q: queue.Queue, stop: threading.Event) -> None:
+        try:
+            for fid, ts, rgb in self.source:
+                if stop.is_set():
+                    break
+                t0 = self.clock()
+                vis = self.vision.process(fid, ts, rgb)
+                item = (fid, ts, rgb, vis, (self.clock() - t0) * 1000)
+                if self.sync:
+                    while not stop.is_set():
+                        try:
+                            q.put(item, timeout=0.1)
+                            break
+                        except queue.Full:
+                            continue
+                else:
+                    try:
+                        q.put_nowait(item)
+                    except queue.Full:  # live: keep the newest frame
+                        with contextlib.suppress(queue.Empty):
+                            q.get_nowait()
+                        q.put_nowait(item)
+        except Exception as e:  # noqa: BLE001 - surfaced by run()
+            q.put(e)
+        q.put(_STOP)
+
+    def run(self, max_frames: int | None = None) -> dict[str, Any]:
+        q: queue.Queue = queue.Queue(maxsize=2)
+        stop = threading.Event()
+        reader = threading.Thread(
+            target=self._reader, args=(q, stop), name="avb-vision", daemon=True
+        )
+        t_start = self.clock()
+        reader.start()
+        error: BaseException | None = None
+        try:
+            while not self.quit and (max_frames is None or self.frames < max_frames):
+                item = q.get()
+                if item is _STOP:
+                    break
+                if isinstance(item, BaseException):
+                    error = item
+                    break
+                self.process(*item)
+        finally:
+            stop.set()
+            while reader.is_alive():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    reader.join(0.05)
+        wall = self.clock() - t_start
+        if error is not None:
+            raise error
+        n = max(self.frames, 1)
+        return {
+            "frames": self.frames,
+            "wall_s": round(wall, 3),
+            "fps": round(self.frames / wall, 2) if wall > 0 else 0.0,
+            "mean_stage_ms": {k: round(v / n, 3) for k, v in self._stage_sums.items()},
+            "output_frames": getattr(self.output, "frames", None),
+            "gen_dropped": self.worker.dropped if self.worker else 0,
+            "state_history": [f"{t.src.value}->{t.dst.value}" for t in self.state.history],
+        }
+
+    def close(self) -> None:
+        if self.worker is not None:
+            self.worker.close()
+        for obj in (self.output, self.gen, self.vision, self.source):
+            close = getattr(obj, "close", None)
+            if callable(close):
+                close()
+        if self._log is not None:
+            self._log.close()
+            self._log = None
+
+    # ------------------------------------------------------------------ factory
+
+    @classmethod
+    def from_config(
+        cls, cfg: Any, log_path: str | Path | None = None, force_live: bool = False
+    ) -> BoothApp:
+        from avb.booth.output import open_output
+        from avb.core.capture import open_source
+        from avb.core.vision import Vision
+        from avb.gen.factory import create_generator
+
+        themes = ThemeLibrary(cfg.themes_dir)
+        source = open_source(
+            cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
+        )
+        vision = Vision.from_config(cfg.vision, cfg.models_dir, cfg.gestures)
+        generator = create_generator(cfg.generator, cfg.gen)
+        generator.warmup()
+        output = open_output(cfg.output, cfg.display, cfg.headless)
+        return cls(
+            cfg,
+            source=source,
+            vision=vision,
+            generator=generator,
+            output=output,
+            themes=themes,
+            log_path=log_path,
+            force_live=force_live,
+        )

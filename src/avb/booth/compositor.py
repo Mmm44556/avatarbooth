@@ -126,6 +126,7 @@ class Compositor:
         self._overlay_rgb: np.ndarray | None = None
         self._overlay_a: np.ndarray | None = None
         self._overlay_rows: list[tuple[int, int]] = []
+        self._empty: np.ndarray | None = None
 
     def set_theme(self, theme: Theme) -> None:
         """Cache the theme's assets at output resolution (once per theme switch)."""
@@ -142,6 +143,28 @@ class Compositor:
         else:
             self._overlay_rgb = self._overlay_a = None
             self._overlay_rows = []
+        self._empty = None
+
+    def compose_empty(self) -> np.ndarray:
+        """The theme without anyone in it (idle screen): plate (or black) + overlay.
+        Cached; callers must not modify the returned array."""
+        if self._empty is None:
+            base = (
+                self._plate
+                if self._plate is not None
+                else np.zeros((self.out_h, self.out_w, 3), np.uint8)
+            )
+            out = base.copy()
+            if self._overlay_rgb is not None:
+                for y0, y1 in self._overlay_rows:
+                    out[y0:y1] = blend_over(
+                        out[y0:y1],
+                        self._overlay_rgb[y0:y1],
+                        self._overlay_a[y0:y1],  # type: ignore[index]
+                    )
+            out.setflags(write=False)
+            self._empty = out
+        return self._empty
 
     def person_layer(self, gen: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(graded person image, alpha) at generation resolution, mirrored if enabled."""

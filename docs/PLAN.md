@@ -136,7 +136,7 @@
 - 做什麼：SPEC 4.11 Window、File；Spout/Syphon/NDI 依平台實作（套件授權記錄）。
 - 驗收：FileOutput 幀數與時間戳正確；Window 在無螢幕環境可用離屏/假視窗測試；`[HUMAN]` TouchDesigner 能收到 Spout/Syphon/NDI 畫面。
 
-### [ ] T-52 Headless 端到端
+### [x] T-52 Headless 端到端
 - deps：T-21, T-22, T-41, T-42, T-50, T-51
 - 做什麼：`avb --source video.mp4 --generator passthrough --output file:out.mp4 --headless --sync`。
 - 驗收：合成與真人 fixture（若有）都能跑完，輸出幀數一致，每幀 JSON log 含各階段耗時；Mac 上 Passthrough 模式 ≥ 30 fps（`make bench`）。

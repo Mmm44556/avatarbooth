@@ -1,8 +1,8 @@
 """Benchmark entry point for ``make bench``; writes ``reports/bench.json``.
 
-Stages so far: ``remote_roundtrip`` (T-21), ``upscale`` (T-43) and ``generation`` (T-34,
-also written to ``reports/bench_gen.json``). Later tasks add end-to-end (T-52) and the
-full pipeline (T-80).
+Stages so far: ``remote_roundtrip`` (T-21), ``upscale`` (T-43), ``e2e`` (T-52, whole
+pipeline with Passthrough) and ``generation`` (T-34, also written to
+``reports/bench_gen.json``). T-80 adds the full pipeline with a real generator.
 
 Generation sweep: resolution x denoising steps x number of ControlNets, each measured
 after warmup with the similarity filter off (raw generator throughput). On a CUDA host
@@ -102,6 +102,43 @@ def bench_upscale(frames: int = 200) -> dict[str, Any]:
         out[name] = _pct(ms)
     out["meets_5ms"] = out["default (cubic + sharpen@source)"]["p50_ms"] < 5.0
     return out
+
+
+def bench_e2e(video: Path | None = None, out_dir: Path | None = None) -> dict[str, Any]:
+    """Whole booth pipeline on a video, headless + sync, Passthrough generator, real
+    MediaPipe vision, generation path forced on every frame (synthetic people are not
+    detected by MediaPipe, so without forcing the booth would stay idle)."""
+    from avb.booth.app import BoothApp
+    from avb.config import load_config
+
+    video = video or ROOT / "fixtures" / "synthetic" / "crossing.avi"
+    out_dir = out_dir or ROOT / "reports"
+    cfg = load_config(
+        None,
+        {
+            "source": str(video),
+            "output": f"file:{out_dir / 'bench_e2e.mp4'}",
+            "headless": True,
+            "sync": True,
+            "themes_dir": str(ROOT / "themes"),
+            "models_dir": str(ROOT / "models"),
+        },
+    )
+    app = BoothApp.from_config(cfg, log_path=None, force_live=True)
+    try:
+        summary = app.run()
+    finally:
+        app.close()
+    return {
+        "video": video.name,
+        "generator": "passthrough",
+        "output": f"{cfg.display.width}x{cfg.display.height}",
+        "generation": f"{cfg.gen.width}x{cfg.gen.height}",
+        "frames": summary["frames"],
+        "fps": summary["fps"],
+        "mean_stage_ms": summary["mean_stage_ms"],
+        "meets_30fps": summary["fps"] >= 30,
+    }
 
 
 TARGET_FPS = 20.0
@@ -270,7 +307,7 @@ def run_generation_stage(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     env = os.environ.get
     ap = argparse.ArgumentParser(description="avatarbooth benchmarks")
-    ap.add_argument("--stages", default="remote_roundtrip,upscale,generation")
+    ap.add_argument("--stages", default="remote_roundtrip,upscale,e2e,generation")
     ap.add_argument("--gen-model", default=env("AVB_BENCH_MODEL", ""))
     ap.add_argument(
         "--gen-controlnets",
@@ -302,6 +339,9 @@ def main(argv: list[str] | None = None) -> int:
     if "upscale" in stages:
         report["stages"]["upscale"] = bench_upscale()
         print(json.dumps(report["stages"]["upscale"], indent=2))
+    if "e2e" in stages:
+        report["stages"]["e2e"] = bench_e2e(out_dir=out_dir)
+        print(json.dumps(report["stages"]["e2e"], indent=2))
     if "generation" in stages:
         gen = run_generation_stage(args)
         report["stages"]["generation"] = gen

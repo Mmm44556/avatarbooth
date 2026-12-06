@@ -28,6 +28,7 @@
 
 ## 待人工確認（[HUMAN]）
 - T-12：真人 fixture 上的 MediaPipe 推論（等 T-14）
+- T-52：真人錄影的端到端（`tests/test_app.py::test_cli_headless_on_real_fixtures`，等 T-14）
 - T-51：TouchDesigner 能收到畫面。Windows 用 `uv pip install SpoutGL`，再執行 `avb --output spout`；macOS 用 `uv pip install syphon-python`，再執行 `--output syphon`；NDI 需要先安裝 NDI Runtime 和 `ndi-python`，再執行 `--output ndi`。實機視窗輸出（全螢幕、第二螢幕、旋轉）也要看過一次
 
 ## 待 CUDA 量測
@@ -39,6 +40,35 @@
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-52 Headless 端到端  [x]
+- 做了什麼：
+  - `booth/app.py` 的 `BoothApp`：source → vision → 狀態機 → conditioning → 生成 → 時間穩定 → 合成 → 輸出，每幀寫一行 JSON log。
+    - 每行內容：frame_id、時間戳、狀態、人數、主題、各階段耗時、生成延遲、是否略過，以及轉移與 Action。
+    - log 只有數字；拍照擷取只留在記憶體（`last_capture`），存檔是 T-60。
+  - 執行緒：
+    - 讀取 + MediaPipe 在獨立執行緒，透過大小 2 的佇列交給主執行緒，所以第 t+1 幀的 vision 和第 t 幀的其他工作同時進行。
+    - `--sync`：佇列阻塞、不丟幀、生成同步執行，結果可重現。
+    - 即時模式：佇列滿時丟最舊的幀；生成交給 `GenWorker`，只保留最新請求。合成時用「那個請求」的 conditioning（遮罩、輸入），遮罩一定對得上生成圖。
+  - 依 Action 執行：換主題（generator.load_theme、compositor、conditioner controls、穩定器 reset）、拍照擷取、重置時間穩定。
+  - 主題的 tint 只交給合成器處理，送給生成器時歸零，避免 Passthrough 調色兩次。
+  - IDLE 顯示主題的空場景（`Compositor.compose_empty`，有快取），不跑生成；MAINTENANCE 顯示黑畫面（文字是 T-53），並定期用 health() 探測，恢復後回到 IDLE。
+  - CLI：`avb --source … --generator passthrough --output file:out.mp4 --headless --sync` 可以跑了。新增 `--log`（headless 預設 `reports/avb_log.jsonl`）和 `--max-frames`。結束時印出摘要 JSON（幀數、fps、各階段平均、狀態歷史）。
+  - `tools/fixture_vision.py`：用合成 fixture 的真值框和遮罩取代 MediaPipe（MediaPipe 偵測不到幾何假人），測試才能跑到 LIVE、拍照、維護等流程。
+  - `make bench` 新增 `e2e` 階段。
+- 量測（M4，Passthrough，真 MediaPipe，1080×1920 輸出、512×896 生成，每幀強制走生成路徑）：**37.8 fps**。各階段平均：vision 26.0 ms（在獨立執行緒）、temporal 6.5、composite 2.4、generate 1.3、output（mp4 編碼）3.5、conditioning 0.7 ms。瓶頸是 vision 的分割模型。
+- 測試：
+  - 3 個合成情境：輸入幀數 = 輸出幀數 = log 行數；每行都有各階段耗時，LIVE 幀包含生成相關階段。
+  - 人走光後回 IDLE，IDLE 不生成。
+  - 腳本化手勢走完拍照流程，硬碟上只有 log 和輸出影片。
+  - 生成器當掉 → MAINTENANCE → 恢復，輸出不中斷。
+  - 按鍵換主題，生成器收到的 tint 都是 0。
+  - 即時模式非同步生成，生成幀號 ≤ 當前幀。
+  - CLI 搭配真 MediaPipe（slow）；Passthrough 管線 ≥ 30 fps（slow）；真人 fixture 等 T-14。
+  - `make check` 296 passed、9 skipped。
+- 下一輪注意事項：
+  - T-53 的 UI 疊加層只能加在送給 output 的那份畫面；`last_frame` 和 `last_capture` 必須保持沒有 UI。
+  - 真實生成時 vision（26 ms）可能不再是瓶頸，要看 T-34 的數字。如果要再快，可以把分割改用 `mp-selfie-segmenter`，或降低解析度。
 
 ## 2026-12-06  T-51 輸出  [~]
 - 做了什麼：`booth/output.py`。

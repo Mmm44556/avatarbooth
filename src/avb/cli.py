@@ -34,6 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hud", action="store_true", default=None, help="show HUD at start")
     p.add_argument("--config", help="config.toml path")
     p.add_argument(
+        "--log", help="per-frame JSON lines log (default with --headless: reports/avb_log.jsonl)"
+    )
+    p.add_argument("--max-frames", type=int, help="stop after this many frames")
+    p.add_argument(
         "--print-config", action="store_true", help="print the effective config as JSON and exit"
     )
     p.add_argument("--version", action="version", version=f"avb {__version__}")
@@ -56,8 +60,45 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_config:
         print(json.dumps(config_to_dict(cfg), indent=2, ensure_ascii=False))
         return 0
-    print("avb: pipeline not implemented yet (see PLAN T-52)", file=sys.stderr)
-    return 1
+    return run(cfg, args.log, args.max_frames)
+
+
+def run(cfg: Any, log: str | None = None, max_frames: int | None = None) -> int:
+    from pathlib import Path
+
+    from avb.booth.app import BoothApp
+    from avb.booth.output import OutputError
+    from avb.booth.theme import ThemeError
+    from avb.core.capture import CaptureError
+    from avb.core.models import ModelNotAvailable
+    from avb.gen.base import GenerationError
+
+    if log is None and cfg.headless:
+        log = "reports/avb_log.jsonl"
+    if log:
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
+    try:
+        app = BoothApp.from_config(cfg, log_path=log)
+    except (
+        CaptureError,
+        ThemeError,
+        ModelNotAvailable,
+        OutputError,
+        GenerationError,
+        ValueError,
+    ) as e:
+        print(f"avb: {e}", file=sys.stderr)
+        return 2
+    try:
+        summary = app.run(max_frames=max_frames)
+    except KeyboardInterrupt:
+        summary = {"frames": app.frames, "interrupted": True}
+    finally:
+        app.close()
+    if log:
+        summary["log"] = log
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":  # pragma: no cover

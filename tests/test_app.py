@@ -1,0 +1,257 @@
+"""T-52: headless end-to-end pipeline."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import make_synthetic_fixtures as msf
+from avb.booth.app import BoothApp
+from avb.booth.output import FileOutput
+from avb.booth.state import State
+from avb.booth.theme import ThemeLibrary
+from avb.config import load_config
+from avb.core.capture import VideoSource
+from avb.core.types import GenRequest, GenResult
+from avb.gen.base import GenerationError, ThemeParams
+from avb.gen.passthrough import PassthroughGenerator
+from fixture_vision import GroundTruthVision
+
+ROOT = Path(__file__).resolve().parents[1]
+SMALL = {"display.width": 270, "display.height": 480, "gen.width": 144, "gen.height": 256}
+
+
+class Recorder:
+    """Generator wrapper: records themes and requests; can fail on chosen frames."""
+
+    def __init__(self, fail_frames: range = range(0), down_probes: int = 10) -> None:
+        self.inner = PassthroughGenerator()
+        self.themes: list[ThemeParams] = []
+        self.requests: list[int] = []
+        self.fail_frames = fail_frames
+        self.down_probes = down_probes  # health checks until the "restarted" server is up
+        self._down = 0
+
+    def load_theme(self, theme: ThemeParams) -> None:
+        self.themes.append(theme)
+        self.inner.load_theme(theme)
+
+    def generate(self, req: GenRequest) -> GenResult:
+        self.requests.append(req.frame_id)
+        if req.frame_id in self.fail_frames:
+            self._down = self.down_probes
+            raise GenerationError("simulated crash")
+        return self.inner.generate(req)
+
+    def warmup(self) -> None:
+        pass
+
+    def health(self) -> dict:
+        if self._down > 0:
+            self._down -= 1
+            return {"ok": False}
+        return {"ok": True}
+
+    def close(self) -> None:
+        pass
+
+
+def _app(
+    tmp_path: Path,
+    synthetic_dir: Path,
+    scenario: str = "crossing",
+    gen=None,
+    gestures=None,
+    sync: bool = True,
+    **over,
+) -> tuple[BoothApp, Path]:
+    cfg = load_config(
+        None, {"headless": True, "sync": sync, "themes_dir": str(ROOT / "themes"), **SMALL, **over}
+    )
+    fx = msf.load_fixture(scenario, synthetic_dir)
+    out = FileOutput(tmp_path / "out.mp4", fps=30)
+    log = tmp_path / "log.jsonl"
+    app = BoothApp(
+        cfg,
+        source=VideoSource(fx.video, realtime=not sync),
+        vision=GroundTruthVision(fx, gestures),
+        generator=gen or PassthroughGenerator(),
+        output=out,
+        themes=ThemeLibrary(ROOT / "themes"),
+        log_path=log,
+    )
+    return app, log
+
+
+def _records(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+@pytest.mark.parametrize("scenario", ["crossing", "enter_exit", "three_people"])
+def test_end_to_end_frame_counts_and_log(
+    tmp_path: Path, synthetic_dir: Path, scenario: str
+) -> None:
+    app, log = _app(tmp_path, synthetic_dir, scenario)
+    summary = app.run()
+    app.close()
+    n = msf.load_fixture(scenario, synthetic_dir).meta["frame_count"]
+    assert summary["frames"] == n and summary["output_frames"] == n
+    with VideoSource(tmp_path / "out.mp4") as src:
+        assert sum(1 for _ in src) == n
+    recs = _records(log)
+    assert [r["frame_id"] for r in recs] == list(range(n))
+    for r in recs:
+        st = r["stages_ms"]
+        assert {"vision", "state", "output", "total"} <= set(st)
+        assert all(isinstance(v, float) and v >= 0 for v in st.values())
+        if r["state"] == "LIVE":
+            assert {"conditioning", "generate", "temporal", "composite"} <= set(st)
+    assert any(r["state"] == "LIVE" for r in recs)
+    assert "IDLE->LIVE" in summary["state_history"]
+
+
+def test_people_leaving_returns_to_idle(tmp_path: Path, synthetic_dir: Path) -> None:
+    app, log = _app(tmp_path, synthetic_dir, "enter_exit")
+    s = app.run()
+    app.close()
+    meta = msf.load_fixture("enter_exit", synthetic_dir).meta["frames"]
+    empty_tail = next(i for i in range(len(meta) - 1, -1, -1) if meta[i]["persons"])
+    if len(meta) - 1 - empty_tail > 62:  # >2 s empty at the end
+        assert s["state_history"][-1] == "LIVE->IDLE"
+    idle = [r for r in _records(log) if r["state"] == "IDLE"]
+    assert all("generate" not in r["stages_ms"] for r in idle)  # no generation when idle
+
+
+def test_photo_flow_captures_in_memory_only(tmp_path: Path, synthetic_dir: Path) -> None:
+    from avb.core.gestures import RaiseHand, TakePhoto
+
+    def script(fid, persons):
+        if fid == 30:
+            return [TakePhoto(persons[0].track_id, fid * 33)]
+        if fid == 40:
+            return [RaiseHand(persons[0].track_id, fid * 33, "right")]
+        return []
+
+    app, log = _app(
+        tmp_path, synthetic_dir, "crossing", gestures=script, **{"state.countdown_s": 1.0}
+    )
+    s = app.run()
+    app.close()
+    hist = s["state_history"]
+    assert hist[:5] == [
+        "IDLE->LIVE",
+        "LIVE->CONSENT",
+        "CONSENT->COUNTDOWN",
+        "COUNTDOWN->CAPTURE",
+        "CAPTURE->SHARE",
+    ]
+    assert app.last_capture is not None and app.last_capture.shape == (480, 270, 3)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["log.jsonl", "out.mp4"]
+    assert any("capture_photo" in r.get("actions", []) for r in _records(log))
+
+
+def test_generator_crash_goes_to_maintenance_and_recovers(
+    tmp_path: Path, synthetic_dir: Path
+) -> None:
+    gen = Recorder(fail_frames=range(40, 41))
+    app, log = _app(tmp_path, synthetic_dir, "crossing", gen=gen)
+    s = app.run()
+    app.close()
+    assert "LIVE->MAINTENANCE" in s["state_history"]
+    assert "MAINTENANCE->IDLE" in s["state_history"]
+    recs = _records(log)
+    assert recs[40]["gen_error"] == "simulated crash"
+    maint = [r for r in recs if r["state"] == "MAINTENANCE"]
+    assert maint and all("generate" not in r["stages_ms"] for r in maint)
+    assert recs[-1]["state"] == "LIVE"  # people still there after recovery
+    assert s["output_frames"] == s["frames"]  # output never stopped
+
+
+def test_theme_switch_by_key_and_no_double_grading(tmp_path: Path, synthetic_dir: Path) -> None:
+    gen = Recorder()
+    app, _ = _app(tmp_path, synthetic_dir, "crossing", gen=gen)
+    start = app.theme.id
+    app.run(max_frames=40)
+    assert app.state.state is State.LIVE  # keys only switch themes while LIVE
+    app.pending_keys = ["next"]
+    app.run(max_frames=45)
+    app.close()
+    assert app.theme.id == ThemeLibrary(ROOT / "themes").next_id(start)
+    assert all(t.tint is None and t.tint_strength == 0 for t in gen.themes)
+
+
+def test_live_mode_async_generation(tmp_path: Path, synthetic_dir: Path) -> None:
+    app, log = _app(
+        tmp_path, synthetic_dir, "crossing", sync=False, gen=PassthroughGenerator(delay_ms=50)
+    )
+    s = app.run()
+    app.close()
+    n = msf.load_fixture("crossing", synthetic_dir).meta["frame_count"]
+    # live mode may drop input frames when behind; the file output keeps the timeline
+    assert 0 < s["frames"] <= n and s["output_frames"] == n
+    recs = _records(log)
+    lagged = [r for r in recs if "gen_frame" in r]
+    assert lagged and all(r["gen_frame"] <= r["frame_id"] for r in lagged)
+
+
+@pytest.mark.slow
+def test_cli_headless_with_real_vision(tmp_path: Path, synthetic_dir: Path) -> None:
+    from avb.cli import main
+
+    out, log = tmp_path / "cli.mp4", tmp_path / "cli.jsonl"
+    rc = main(
+        [
+            "--source",
+            str(synthetic_dir / "approach.avi"),
+            "--generator",
+            "passthrough",
+            "--output",
+            f"file:{out}",
+            "--headless",
+            "--sync",
+            "--log",
+            str(log),
+        ]
+    )
+    assert rc == 0
+    n = msf.load_fixture("approach", synthetic_dir).meta["frame_count"]
+    assert len(_records(log)) == n
+    with VideoSource(out) as src:
+        assert sum(1 for _ in src) == n
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    not list((ROOT / "fixtures/real").glob("*.mp4")),
+    reason="[HUMAN] no real fixtures in fixtures/real/ (T-14)",
+)
+def test_cli_headless_on_real_fixtures(tmp_path: Path) -> None:
+    from avb.cli import main
+
+    for video in sorted((ROOT / "fixtures/real").glob("*.mp4")):
+        log = tmp_path / f"{video.stem}.jsonl"
+        rc = main(
+            [
+                "--source",
+                str(video),
+                "--output",
+                f"file:{tmp_path / video.name}",
+                "--headless",
+                "--sync",
+                "--log",
+                str(log),
+            ]
+        )
+        assert rc == 0
+        with VideoSource(video) as a, VideoSource(tmp_path / video.name) as b:
+            assert sum(1 for _ in a) == sum(1 for _ in b) == len(_records(log))
+
+
+@pytest.mark.slow
+def test_passthrough_pipeline_reaches_30fps(synthetic_dir: Path, tmp_path: Path) -> None:
+    import bench
+
+    r = bench.bench_e2e(synthetic_dir / "crossing.avi", tmp_path)
+    assert r["fps"] >= 30, r
