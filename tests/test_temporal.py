@@ -137,16 +137,13 @@ def test_flow_and_warp_align_a_shift() -> None:
 @pytest.mark.slow
 def test_cuda_real_generation_flicker_reduced_40pct(synthetic_dir: Path) -> None:
     """[CUDA] on real StreamDiffusion output, flicker drops >= 40% vs. unprocessed."""
-    import os
-
     import cv2
 
     from avb.gen.base import ThemeParams
-    from avb.gen.streamdiffusion_backend import SDBackendConfig, StreamDiffusionGenerator
+    from avb.gen.streamdiffusion_backend import StreamDiffusionGenerator, approved_config
 
-    model = os.environ.get("AVB_CUDA_TEST_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5")
     g = StreamDiffusionGenerator(
-        SDBackendConfig(model_id=model),
+        approved_config(),
         ThemeParams(prompt="football players on a stadium pitch, photo", strength=0.5),
     )
     g.warmup()

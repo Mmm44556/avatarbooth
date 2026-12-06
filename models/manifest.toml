@@ -96,3 +96,163 @@ license = "Apache-2.0"
 license_url = "https://huggingface.co/AdamCodd/vit-base-nsfw-detector"
 approved = true
 notes = "NSFW classifier for generated frames (SPEC 4.14, T-70, D-27). ViT-base/16 @384, labels 0=sfw 1=nsfw, mean/std 0.5. int8 ONNX export from the same repo. Base google/vit-base-patch16-384 is Apache-2.0. Card says it is weaker on generated images (acc 0.86): threshold tuning is [HUMAN]. Checked 2026-12-06."
+
+# ---------------------------------------------------------------- generation (D-06)
+# Approved 2026-12-06 (DECISIONS D-06). Pinned Hugging Face commits; only the listed files
+# are fetched, each verified. Fetch on the NVIDIA host: tools/fetch_models.py --generation
+
+[[model]]
+id = "sd15-base"
+file = "hf/sd15-base"
+hf_repo = "stable-diffusion-v1-5/stable-diffusion-v1-5"
+revision = "451f4fe16113bff5a5d2269ed5ad43b0592e9a14"
+group = "generation"
+drop_components = ["safety_checker", "feature_extractor"]
+size = 4266665305
+source = "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5"
+license = "CreativeML OpenRAIL-M"
+license_url = "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5"
+approved = true
+notes = "Base model for real-time img2img (D-06 main line). Full-precision diffusers weights; loaded in fp16. Safety checker and feature extractor are dropped (content safety is booth/safety.py). OpenRAIL-M use restrictions (Attachment A) must be passed on in the venue terms. License per HF model card (checked 2026-12-06)."
+[model.files]
+"model_index.json" = "sha1:daf7e2e2dfc64fb437a2b44525667111b00cb9fc"
+"scheduler/scheduler_config.json" = "sha1:82d05b0e688d7ea94675678646c427907419346e"
+"text_encoder/config.json" = "sha1:4d3e873ab5086ad989f407abd50fdce66db8d657"
+"text_encoder/model.safetensors" = "sha256:d008943c017f0092921106440254dbbe00b6a285f7883ec8ba160c3faad88334"
+"tokenizer/merges.txt" = "sha1:76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+"tokenizer/special_tokens_map.json" = "sha1:2c2130b544c0c5a72d5d00da071ba130a9800fb2"
+"tokenizer/tokenizer_config.json" = "sha1:5ba7bf706515bc60487ad0e1816b4929b82542d6"
+"tokenizer/vocab.json" = "sha1:469be27c5c010538f845f518c4f5e8574c78f7c8"
+"unet/config.json" = "sha1:1a02ee8abc93e840ffbcb2d68b66ccbcb74b3ab3"
+"unet/diffusion_pytorch_model.safetensors" = "sha256:19da7aaa4b880e59d56843f1fcb4dd9b599c28a1d9d9af7c1143057c8ffae9f1"
+"vae/config.json" = "sha1:55d78924fee13e4220f24320127c5f16284e13b9"
+"vae/diffusion_pytorch_model.safetensors" = "sha256:a2b5134f4dbc140d9c11f11cba3233099e00af40f262f136c691fb7d38d2194c"
+[model.sizes]
+"model_index.json" = 541
+"scheduler/scheduler_config.json" = 308
+"text_encoder/config.json" = 617
+"text_encoder/model.safetensors" = 492265874
+"tokenizer/merges.txt" = 524619
+"tokenizer/special_tokens_map.json" = 472
+"tokenizer/tokenizer_config.json" = 806
+"tokenizer/vocab.json" = 1059962
+"unet/config.json" = 743
+"unet/diffusion_pytorch_model.safetensors" = 3438167540
+"vae/config.json" = 547
+"vae/diffusion_pytorch_model.safetensors" = 334643276
+
+[[model]]
+id = "lcm-lora-sd15"
+file = "hf/lcm-lora-sd15"
+hf_repo = "latent-consistency/lcm-lora-sdv1-5"
+revision = "cf2fced511dbe7e26c8d1d397e728fbab875db4b"
+group = "generation"
+size = 134621556
+source = "https://huggingface.co/latent-consistency/lcm-lora-sdv1-5"
+license = "OpenRAIL++"
+license_url = "https://huggingface.co/latent-consistency/lcm-lora-sdv1-5"
+approved = true
+notes = "LCM-LoRA for SD1.5: 1-4 step generation (D-06). License per HF model card (checked 2026-12-06)."
+[model.files]
+"pytorch_lora_weights.safetensors" = "sha256:8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333afe4"
+[model.sizes]
+"pytorch_lora_weights.safetensors" = 134621556
+
+[[model]]
+id = "cn-openpose-sd15"
+file = "hf/cn-openpose-sd15"
+hf_repo = "lllyasviel/control_v11p_sd15_openpose"
+revision = "9ae9f970358db89e211b87c915f9535c6686d5ba"
+group = "generation"
+size = 1445158123
+source = "https://huggingface.co/lllyasviel/control_v11p_sd15_openpose"
+license = "OpenRAIL"
+license_url = "https://huggingface.co/lllyasviel/control_v11p_sd15_openpose"
+approved = true
+notes = "ControlNet v1.1 openpose for SD1.5; pose maps are drawn from MediaPipe landmarks (no OpenPose preprocessor, D-06). License per HF model card (checked 2026-12-06)."
+[model.files]
+"config.json" = "sha1:6736bd4bec100e5984302d7d2c6cf82782ee4d42"
+"diffusion_pytorch_model.safetensors" = "sha256:46b10abb28f3750aba7eea208e188539f7945d9256de9a248cbb9902f2276988"
+[model.sizes]
+"config.json" = 999
+"diffusion_pytorch_model.safetensors" = 1445157124
+
+[[model]]
+id = "cn-canny-sd15"
+file = "hf/cn-canny-sd15"
+hf_repo = "lllyasviel/control_v11p_sd15_canny"
+revision = "115a470d547982438f70198e353a921996e2e819"
+group = "generation"
+size = 1445158120
+source = "https://huggingface.co/lllyasviel/control_v11p_sd15_canny"
+license = "OpenRAIL"
+license_url = "https://huggingface.co/lllyasviel/control_v11p_sd15_canny"
+approved = true
+notes = "ControlNet v1.1 canny for SD1.5 (D-06). License per HF model card (checked 2026-12-06)."
+[model.files]
+"config.json" = "sha1:ebd8387e9b5a9c67032880f7799042436ef94efb"
+"diffusion_pytorch_model.safetensors" = "sha256:be713fb941fc7c625f0c7d816b6a19115783a665f3049a8974f127e0c075d9a9"
+[model.sizes]
+"config.json" = 996
+"diffusion_pytorch_model.safetensors" = 1445157124
+
+[[model]]
+id = "cn-depth-sd15"
+file = "hf/cn-depth-sd15"
+hf_repo = "lllyasviel/control_v11f1p_sd15_depth"
+revision = "539f99181d33db39cf1af2e517cd8056785f0a87"
+group = "generation"
+optional = true
+size = 1445158069
+source = "https://huggingface.co/lllyasviel/control_v11f1p_sd15_depth"
+license = "OpenRAIL"
+license_url = "https://huggingface.co/lllyasviel/control_v11f1p_sd15_depth"
+approved = true
+notes = "ControlNet v1.1 depth for SD1.5 (D-06). Optional: needs a depth estimator (not wired yet). License per HF model card (checked 2026-12-06)."
+[model.files]
+"config.json" = "sha1:5c10feecb9047e7ea30cc567f1ff4e2d5086a979"
+"diffusion_pytorch_model.safetensors" = "sha256:999aca923ca5e19e70e6afc8d11073cc3c03553ca935b636bd5925df4a1c77d1"
+[model.sizes]
+"config.json" = 945
+"diffusion_pytorch_model.safetensors" = 1445157124
+
+[[model]]
+id = "taesd"
+file = "hf/taesd"
+hf_repo = "madebyollin/taesd"
+revision = "614f76814bbe30edbe2e627ace1c2234c81a2c0e"
+group = "generation"
+size = 9793889
+source = "https://huggingface.co/madebyollin/taesd"
+license = "MIT"
+license_url = "https://huggingface.co/madebyollin/taesd"
+approved = true
+notes = "Tiny autoencoder for SD1.5: fast latent decoding (D-06). License per HF model card (checked 2026-12-06)."
+[model.files]
+"config.json" = "sha1:accadb8be0fabedda0082b4d83b698f4835a8a80"
+"diffusion_pytorch_model.safetensors" = "sha256:db169d69145ec4ff064e49d99c95fa05d3eb04ee453de35824a6d0f325513549"
+[model.sizes]
+"config.json" = 597
+"diffusion_pytorch_model.safetensors" = 9793292
+
+[[model]]
+id = "depth-anything-v2-small"
+file = "hf/depth-anything-v2-small"
+hf_repo = "depth-anything/Depth-Anything-V2-Small-hf"
+revision = "5426e4f0f36572d16453bbda7a8389317b1bef99"
+group = "generation"
+optional = true
+size = 99175385
+source = "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf"
+license = "Apache-2.0"
+license_url = "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf"
+approved = true
+notes = "Depth Anything V2 Small, depth maps for the depth ControlNet (D-06; Base/Large are CC-BY-NC, never use). Optional. License per HF model card (checked 2026-12-06)."
+[model.files]
+"config.json" = "sha1:9207d3a304e86517dab21638c559d8b3195d41b6"
+"model.safetensors" = "sha256:3152477ce0d8d6978d76b995120de97cb5b928701fd0f817769f59e249a16b70"
+"preprocessor_config.json" = "sha1:a7822a90a0e91a14d50d1996953bac8f389a4377"
+[model.sizes]
+"config.json" = 950
+"model.safetensors" = 99173660
+"preprocessor_config.json" = 775

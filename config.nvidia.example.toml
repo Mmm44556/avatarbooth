@@ -1,0 +1,32 @@
+# NVIDIA booth PC (one machine: camera + generation + screen). Copied to config.toml by
+# scripts/setup_nvidia.*; start with: uv run --no-sync python tools/run_booth.py
+# Generation weights default to the D-06 approved set (SD1.5 + LCM-LoRA + ControlNet v1.1
+# + TAESD); see src/avb/config.py.
+source = "0"
+theme = "nebula_comets"
+output = "window"
+
+[camera]
+width = 1920
+height = 1080
+fps = 30
+
+[gen]
+width = 512
+height = 896
+transport = "shm"            # same machine: shared memory, no copies over the socket
+acceleration = "xformers"    # "tensorrt" after setup_nvidia --tensorrt (first start builds engines)
+
+[display]
+width = 1080
+height = 1920
+rotate = 0                   # 90 / 270 for a landscape screen mounted upright
+screen = 0
+
+[photo]
+share_mode = "display_only"  # "lan_qr" after D-09
+retention_hours = 24
+
+[safety]
+checker = "auto"
+threshold = 0.6

@@ -17,12 +17,14 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 ## D-05 不使用真實品牌與真人 IP
 參考案例中出現真實球隊隊徽、球衣品牌與贊助商；本專案主題一律自創。若客戶提供授權素材，需另立決策並保存授權文件。
 
-## D-06 基底模型（待人工核准）
-狀態：**未核准**。下面是 T-30 整理的草案（資料取自 2026-12-06 的 Hugging Face 模型卡 / LICENSE 檔、GitHub API）。人工核准前，任何生成權重都不得設為預設（check_licenses 會強制）。授權解讀不是法律意見，商用前請法務確認。
+## D-06 基底模型（2026-12-06 人工核准主線）
+狀態：**主線已核准**（2026-12-06，人工明確選擇「核准 SD1.5 主線」）。核准範圍：SD 1.5（stable-diffusion-v1-5 社群鏡像）＋ LCM-LoRA SD1.5 ＋ ControlNet v1.1 openpose / canny（depth 也一併核准，但目前沒有預設啟用）＋ TAESD ＋ Depth Anything V2 Small。這些權重在 `models/manifest.toml` 標 `approved = true`，鎖定 revision 與每個檔案的雜湊，並設為 `GenConfig` 預設值（D-31）。**SDXL / SDXL-Turbo 與其他候選仍未核准**，新增任何生成權重都要再經人工核准。
+
+下面是 T-30 整理的草案（資料取自 2026-12-06 的 Hugging Face 模型卡 / LICENSE 檔、GitHub API）。授權解讀不是法律意見，商用前請法務確認。
 
 ### 前提問題（2026-12-06 人工回答）
 - 回答：1 = **沒有超過**（Stability Community License 的模型註冊後可以商用）；2 = **可以接受**（OpenRAIL 使用限制寫進場地使用條款）。
-- 主線方案本身仍待人工明確核准；核准前生成權重維持 `approved = false`。
+- 主線方案已於同日人工核准（見上方狀態）。
 
 1. **公司（含關係企業）年營收是否超過 US$1M？** 超過的話，Stability AI Community License 的模型（SD-Turbo、SDXL-Turbo、SD3.5）要另外取得 Enterprise 授權。
 2. 能不能接受 OpenRAIL 系列授權的「使用限制」（Attachment A：禁止違法、傷害、未經同意的個資利用等）？以服務形式提供時，要把這些限制寫進使用條款或場地告知。
@@ -215,6 +217,56 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
   - Passthrough（dry run）：只看輸出 ≥ 30 fps。
   - 任何一項未達標時，報告列出 p95 最高的幾個階段，以及它們佔一幀預算的比例。
 
+## D-30 穩定性（T-81）
+- **生成程序 watchdog**：`avb-server --supervise` 把 server 當子程序執行。子程序結束，或 `--hang-s`（預設 15 秒）內沒有回應健康檢查，就先殺掉再重啟；連續立即崩潰時，重啟間隔從 0.5 秒倍增到最多 10 秒。bind 必須是固定 port。正式上線建議一律用「server 加 supervise，booth 用 `remote://`」：同一個程序內卡住的生成器無法強制終止，只有獨立程序才能真的重啟。
+- **booth 端偵測**：
+  - 即時模式下，一次生成超過 `gen.watchdog_s`（預設 5 秒）就算卡住，進入 MAINTENANCE。
+  - worker 的錯誤會保留到主迴圈取走為止，所以 server 快速重啟也一定會被看到並記錄。
+  - IDLE 時每 2 秒檢查一次健康狀態，server 崩潰時不必等有人入鏡就會顯示維護畫面。
+  - MAINTENANCE 時每秒最多檢查 4 次。
+  - RemoteGenerator 加上鎖，因為生成在 worker 執行緒、健康檢查在主執行緒，ZeroMQ socket 不能同時被兩個執行緒使用。
+- **重啟極快時的行為**：server 在 client 逾時（500 ms）內重啟完成的話，ZeroMQ 會自動重連，排隊中的請求照樣成功，畫面只會停頓一下，不會進 MAINTENANCE，這是可以接受的。
+- **顯存不足降級**：OOM 時依序降級並重試同一幀：(1) 只保留 pose ControlNet；(2) 只用 1 個去噪步數；(3) 不用 ControlNet。重建時先釋放舊管線，不會有兩條管線同時佔顯存。降到最後一級仍 OOM 才進 MAINTENANCE。降級後維持該等級直到重啟，不自動升回，避免來回震盪。
+- **相機斷線**：`ReconnectingSource` 每 `camera.reconnect_s`（預設 1 秒）重開相機，幀號與時間戳延續。斷線期間主迴圈每 0.5 秒輸出一張待機畫面，並顯示「相機重新連線中」，所以視窗按鍵仍有反應，LED 牆也不會停在最後一幀。結束程式時會中斷重連，不會卡住。
+- **記憶體監控**：每 30 幀在 log 記錄一次記憶體（psutil，BSD-3）；`tools/soak.py` 做長時間測試，暖機 60 秒後比較前 10 個與最後 10 個樣本的平均值。
+- **記憶體量什麼**：判定用 `mem_mb`，也就是程序實際佔用的記憶體。各平台的量法：
+  - macOS：`phys_footprint`，即活動監視器顯示的「記憶體」，用 `task_info` 取得。
+  - Windows：private bytes。
+  - Linux：RSS。
+- **為什麼不用 RSS**：RSS 照樣記錄，但不拿來判定。在 macOS 上，malloc 釋放的頁面只會標成 reusable（MADV_FREE），系統需要記憶體之前一直算在 RSS 裡。
+  - 第一次 30 分鐘 soak 的 RSS 成長了 27%。
+  - 拆解後確認不是洩漏：Python 物件（tracemalloc）持平。
+  - `vmmap` 顯示 RSS 1.4 GB 中有約 790 MB 是 reusable，physical footprint 只有約 270 MB。
+  - 6 分鐘的測試裡 footprint 只增加 0.7%，RSS 減掉 reusable 也持平。
+  - 單獨把 MediaPipe 的記憶體歸還（`malloc_zone_pressure_relief`）回收不到任何頁面，表示那些頁面已經是「可回收但尚未回收」的狀態。
+  - 改用 footprint 是修正量測工具，不是放寬門檻：5% 的標準不變，RSS 的數字也一併列在報告裡。
+
+## D-31 核准後的生成預設與模型解析（D-06 落地）
+- **預設值**：`GenConfig` 的預設改成 manifest id：`base_model = "sd15-base"`、`lcm_lora = "lcm-lora-sd15"`、`vae_model = "taesd"`、`controlnet_pose = "cn-openpose-sd15"`、`controlnet_canny = "cn-canny-sd15"`。`controlnet_depth` 維持空字串，因為 conditioning 還沒有深度估計；`cn-depth-sd15` 與 Depth Anything V2 Small 只用 `--only` 下載。
+- **解析**：StreamDiffusion 後端建管線時，把 manifest id 換成 `models/hf/<id>` 本地資料夾，主題 LoRA 與主題指定的 ControlNet 也一樣。
+  - id 在 manifest 裡但還沒下載，或未核准：回報 GenerationError，訊息附上 `fetch_models.py --generation`。
+  - 不是 manifest id 的值（路徑、HF repo id）原樣傳下去，供內部評估候選模型。
+- **為什麼用本地快照而不是 HF repo id**：
+  - 版本鎖在 manifest 的 revision，每個檔案都有雜湊。
+  - 執行時不會連網，也不會下載未審查的檔案（例如 fp16 variant 或 `.ckpt`）。
+  - SD1.5 的 `safety_checker` 在下載時就從 model_index.json 移除，內容安全由 booth/safety.py（T-70）負責。
+- **CUDA 測試**：預設改用核准的本地模型（`approved_config()`）。`AVB_CUDA_TEST_MODEL` 仍可覆寫基底模型，做候選評估。
+
+## D-32 NVIDIA 主機安裝（route C：Mac 開發、NVIDIA 電腦 git pull 執行）
+- **一鍵安裝**：`scripts/setup_nvidia.ps1`（Windows）／`scripts/setup_nvidia.sh`（Linux），依序執行：
+  1. `uv sync --inexact`。
+  2. 從 PyTorch cu128 index 安裝 torch 2.7.0 / torchvision 0.22.0 / xformers 0.0.30。PyPI 上 Windows 的 torch 只有 CPU 版；xformers 0.0.30 綁 torch 2.7.0。
+  3. `requirements-nvidia.txt`。
+  4. 用 `--no-deps` 安裝鎖定 commit 的 StreamDiffusion。
+  5. TensorRT、onnxruntime-gpu（選用）。
+  6. `fetch_models.py --generation`。
+  7. 複製 `config.nvidia.example.toml` 成 `config.toml`。
+  8. 執行 `tools/doctor.py`。
+- **為什麼 `--no-deps`**：Daydream 分支的依賴清單包含 insightface（D-04 禁用）、diffusers-ipadapter、controlnet-aux（含非商用前處理器），也會把 mediapipe / onnxruntime / protobuf 釘在和本專案衝突的版本。`requirements-nvidia.txt` 只列實際需要且授權可商用的套件（diffusers 分支、transformers、accelerate、huggingface_hub、cuda-python、onnx、polygraphy 等），並有測試檢查裡面沒有禁用套件。
+- **在 NVIDIA 主機上一律用 `uv run --no-sync`**：一般的 `uv run` / `uv sync` 會把 lockfile 以外的 CUDA 套件移除。
+- **啟動**：`tools/run_booth.py` 用 Supervisor 把生成伺服器跑成子程序（D-30 的建議架構），等 ready 之後再用 `remote://127.0.0.1:<port>` 啟動 booth；結束時一起關閉。第一次啟動會載入模型（TensorRT 還要建 engine），所以等待上限是 30 分鐘。
+- **環境檢查**：`tools/doctor.py` 檢查 GPU、VRAM、StreamDiffusion commit、TensorRT、onnxruntime GPU、模型檔、相機、授權，每項都附修正指令。
+
 ---
 
 ## 授權表
@@ -234,6 +286,10 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |
 | SpoutGL / syphon-python / ndi-python / screeninfo | 輸出到 TouchDesigner、第二螢幕 | BSD-3 / MIT / MIT / MIT（NDI SDK 本身是 Vizrt 專屬授權） | ✅ 選配；NDI 商用前請確認 SDK 條款（D-25） |
 | NSFW 分類器 AdamCodd/vit-base-nsfw-detector（int8 ONNX） | 內容安全 | Apache-2.0 | ✅（D-27） |
+| psutil 7.2 | 記憶體監控（T-81） | BSD-3-Clause | ✅ |
+| SD1.5、LCM-LoRA SD1.5、ControlNet v1.1 openpose / canny / depth、TAESD、Depth Anything V2 Small | 生成權重（D-06） | CreativeML OpenRAIL-M / OpenRAIL++ / OpenRAIL / MIT / Apache-2.0 | ✅ 2026-12-06 人工核准；OpenRAIL 使用限制寫進場地使用條款 |
+| torch 2.7、torchvision、xformers（只在 NVIDIA 主機） | 生成 | BSD-3-Clause | ✅ |
+| diffusers（Daydream 分支）、transformers、accelerate、huggingface_hub、onnx、onnx-graphsurgeon、polygraphy、cuda-python（只在 NVIDIA 主機） | StreamDiffusion 依賴（D-32） | 多數為 Apache-2.0 / MIT；cuda-python 依版本可能是 NVIDIA 軟體授權 | ⚠️ 在 NVIDIA 主機上執行 `uv run --no-sync python tools/check_licenses.py` 確認實際安裝版本；cuda-python 與 TensorRT 一起列入待人工決定（D-20） |
 | onnxruntime 1.23 | 執行 NSFW 分類器 | MIT（間接依賴 protobuf〔BSD-3〕、sympy〔BSD〕、flatbuffers〔Apache-2.0〕、coloredlogs〔MIT〕） | ✅ |
 | Pillow | UI 文字（CJK）、StreamDiffusion 輸入轉換 | MIT-CMU | ✅（T-53 起列為直接依賴；字型不隨專案散布，使用系統字型或 `ui.font`） |
 | pytest, ruff, hatchling, tomli | 開發 / 建置 / 3.10 讀 TOML | MIT | ✅ |

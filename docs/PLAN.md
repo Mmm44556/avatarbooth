@@ -69,7 +69,7 @@
 
 ## M3 StreamDiffusion 後端（需要 CUDA）
 
-### [~] T-30 [HUMAN] 基底模型選定
+### [x] T-30 [HUMAN] 基底模型選定
 - deps：T-02
 - 做什麼：loop 整理候選基底模型、LCM/Turbo 加速方式、ControlNet、主題 LoRA 的授權比較表（來源連結、授權名稱、商用條件、營收門檻），寫進 `DECISIONS.md` D-06 草案。人工核准後才能設為預設。
 - 驗收：比較表完成並標明每項是否可商用、有無營收門檻；`[HUMAN]` 核准結果寫入 D-06。
@@ -175,7 +175,7 @@
 - 做什麼：SPEC 4.14 NSFW 分類器（授權可商用，記錄）、不安全時的替代畫面、事件 log。
 - 驗收：用公開且授權允許的測試圖或合成測試替身驗證流程（不在 repo 放不當影像）：判定不安全時輸出切換、log 有記錄、沒有存任何影像。
 
-### [x] T-71 合規檢查清單
+### [x] T-71 合規檢查清單｀｀
 - deps：T-40, T-60
 - 做什麼：`docs/COMPLIANCE.md`：告知同意文字範本、保存期限、品牌與肖像檢查清單、模型授權清單（由 manifest 自動產生）。
 - 驗收：文件產出；`tools/check_licenses.py` 能輸出模型授權清單並嵌入此文件。
@@ -187,15 +187,20 @@
 - 做什麼：`make bench` 端到端：各階段 p50/p95、延遲、顯存峰值。
 - 驗收：報告產出；`[CUDA]` 數字符合 SPEC 1 目標，不符合時列出瓶頸並拆出優化任務。
 
-### [ ] T-81 穩定性
+### [~] T-81 穩定性
 - deps：T-21, T-50
 - 做什麼：生成程序 watchdog、顯存不足降級、相機斷線重連、記憶體監控。
 - 驗收：headless 連續 30 分鐘記憶體成長 < 5%；模擬生成程序崩潰後 10 s 內恢復到 IDLE；`[HUMAN][CUDA]` 實機連續 4 小時。
 
-### [ ] T-82 vision 在 1080p 相機輸入下的效能（由 T-80 拆出）
+### [~] T-82 vision 在 1080p 相機輸入下的效能（由 T-80 拆出）
 - deps：T-80
 - 做什麼：相機 1920×1080 時，vision 執行緒 p50 40 ms，整條管線只剩 24 fps（Mac Passthrough）。MediaPipe 的輸入與分割遮罩的平滑改在縮小的影像上做（例如長邊 960），landmark 換算回原座標，遮罩最後才放大。
 - 驗收：`make bench` 的 pipeline 階段（Mac、Passthrough、相機 1920×1080）輸出 ≥ 30 fps；縮小前後 landmark 誤差 < 2 px（合成或錄影 fixture），遮罩 IoU ≥ 0.97；既有的 vision 測試全部通過。
+
+### [~] T-83 D-06 核准後的 NVIDIA 主機就緒（route C）
+- deps：T-30, T-31, T-33, T-81
+- 做什麼：D-06 主線（2026-12-06 人工核准）設為生成預設；manifest id 解析成鎖定版本的本地快照；NVIDIA 主機一鍵安裝（Windows / Linux）、環境檢查 `tools/doctor.py`、啟動器 `tools/run_booth.py`（supervisor 加 booth）；CUDA 測試改用核准的本地模型。
+- 驗收：`GenConfig` 預設全部是 manifest 中 `approved = true` 的 id；後端把 manifest id 換成 `models/hf/<id>`，未下載時錯誤訊息附上 `fetch_models.py --generation`；安裝依賴不含 insightface 等禁用套件；`run_booth.py` 以 Passthrough 測試可啟動並乾淨結束；`make check` 通過；`[CUDA][HUMAN]` 在 NVIDIA 主機上跑完 `setup_nvidia.ps1`，doctor 顯示 READY，且看到真實生成畫面。
 
 ---
 

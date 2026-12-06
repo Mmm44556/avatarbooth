@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(None, {"generator": args.generator})
     source = Path(args.source)
     theme = ThemeLibrary(ROOT / "themes").get(args.theme)
-    gen = create_generator(cfg.generator, cfg.gen)
+    gen = create_generator(cfg.generator, cfg.gen, cfg.models_dir)
     result, panels = evaluate(
         source,
         gen,

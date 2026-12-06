@@ -285,7 +285,7 @@ def _is_model_key(path: str) -> bool:
 
 
 def default_config_sources(root: Path) -> list[tuple[str, Any]]:
-    """Configs that ship as defaults: AppConfig defaults, config.example.toml, themes."""
+    """Configs that ship as defaults: AppConfig defaults, config*.example.toml, themes."""
     sources: list[tuple[str, Any]] = []
     sys.path.insert(0, str(root / "src"))
     try:
@@ -294,8 +294,7 @@ def default_config_sources(root: Path) -> list[tuple[str, Any]]:
         sources.append(("AppConfig defaults", dataclasses.asdict(AppConfig())))
     finally:
         sys.path.pop(0)
-    example = root / "config.example.toml"
-    if example.is_file():
+    for example in sorted(root.glob("config*.example.toml")):  # incl. config.nvidia.example
         sources.append((example.name, tomllib.loads(example.read_text(encoding="utf-8"))))
     for theme in sorted((root / "themes").glob("*/theme.toml")):
         rel = theme.relative_to(root).as_posix()

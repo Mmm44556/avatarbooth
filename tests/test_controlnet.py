@@ -14,7 +14,11 @@ from avb.booth.metrics import pose_error
 from avb.config import ConfigError, GenConfig, load_config
 from avb.core.types import GenRequest
 from avb.gen.base import ControlNetSpec, GenerationError, LoraSpec, ThemeParams
-from avb.gen.streamdiffusion_backend import SDBackendConfig, StreamDiffusionGenerator
+from avb.gen.streamdiffusion_backend import (
+    SDBackendConfig,
+    StreamDiffusionGenerator,
+    approved_config,
+)
 
 POSE_MODEL, CANNY_MODEL = "cand/openpose", "cand/canny"
 
@@ -246,8 +250,7 @@ def test_pose_error_metric() -> None:
 
 # ------------------------------------------------------------------------- CUDA
 
-CUDA_MODEL = os.environ.get("AVB_CUDA_TEST_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5")
-CUDA_POSE_CN = os.environ.get("AVB_CUDA_TEST_POSE_CN", "lllyasviel/control_v11p_sd15_openpose")
+CUDA_POSE_CN = os.environ.get("AVB_CUDA_TEST_POSE_CN", "cn-openpose-sd15")
 REAL = Path("fixtures/real")
 
 
@@ -255,7 +258,7 @@ REAL = Path("fixtures/real")
 @pytest.mark.slow
 def test_cuda_theme_switch_uninterrupted_under_1s() -> None:
     """[CUDA] switching themes while streaming: no exception, no black frame, <= 1 s."""
-    cfg = SDBackendConfig(model_id=CUDA_MODEL, controlnet_models=(("pose", CUDA_POSE_CN),))
+    cfg = approved_config(controlnet_models=(("pose", CUDA_POSE_CN),))
     g = StreamDiffusionGenerator(cfg, ThemeParams(prompt="a football player, stadium"))
     g.warmup()
     img = np.full((512, 512, 3), 120, np.uint8)
@@ -292,7 +295,7 @@ def test_cuda_controlnet_improves_pose_consistency() -> None:
             strength=0.6,
             controlnets=(ControlNetSpec("pose", 1.0),) if use_cn else (),
         )
-        cfg = SDBackendConfig(model_id=CUDA_MODEL, controlnet_models=(("pose", CUDA_POSE_CN),))
+        cfg = approved_config(controlnet_models=(("pose", CUDA_POSE_CN),))
         g = StreamDiffusionGenerator(cfg, theme)
         g.warmup()
         vision = Vision.from_config(load_config(None).vision, Path("models"))

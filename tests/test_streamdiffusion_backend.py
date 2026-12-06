@@ -3,8 +3,6 @@ real generation is marked ``cuda``."""
 
 from __future__ import annotations
 
-import os
-
 import numpy as np
 import pytest
 
@@ -15,6 +13,7 @@ from avb.gen.factory import create_generator
 from avb.gen.streamdiffusion_backend import (
     SDBackendConfig,
     StreamDiffusionGenerator,
+    approved_config,
     cuda_available,
     strength_to_t_index,
 )
@@ -151,8 +150,6 @@ def test_errors() -> None:
 
 # ------------------------------------------------------------------------- CUDA
 
-CUDA_MODEL = os.environ.get("AVB_CUDA_TEST_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5")
-
 
 def _frame(seed: int = 0) -> np.ndarray:
     """A person-like test image: gradient background + figure (no real person)."""
@@ -171,7 +168,7 @@ def test_cuda_img2img_reasonable_and_reproducible() -> None:
     )
     outs = []
     for _ in range(2):
-        g = StreamDiffusionGenerator(SDBackendConfig(model_id=CUDA_MODEL), theme=theme)
+        g = StreamDiffusionGenerator(approved_config(), theme=theme)
         g.warmup()
         frames = [g.generate(GenRequest(i, i * 33, _frame(), {}, "t", 0)).image for i in range(5)]
         outs.append(frames[-1])

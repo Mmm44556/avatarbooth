@@ -14,19 +14,21 @@
 
 ## 待人工處理
 - [ ] 開發機：專案在 iCloud 同步的 Desktop，會干擾 `.venv`（見 T-11 紀錄）。建議移到非同步資料夾，並升級 uv（目前 0.6.8）
-- [ ] 準備 NVIDIA 生成主機或雲端 GPU（RTX 4090 等級），供 `[CUDA]` 任務驗證
+- [ ] NVIDIA 主機（Windows）：`git clone` 後執行 `powershell -ExecutionPolicy Bypass -File scripts\setup_nvidia.ps1`，doctor 顯示 READY 後執行 `uv run --no-sync python tools/run_booth.py`（詳見 `docs/CUDA_SETUP.md`）。接著跑 `uv run --no-sync pytest -q -m cuda` 與下方「待 CUDA 量測」各項
 - [ ] T-14：錄製真人 fixtures。工具已完成：照 `fixtures/README.md` 取得同意書，執行 `tools/record_fixture.py`
 - [ ] 主題美術：自創隊伍、背景圖、疊加框
 
 ## 待人工決定
 - T-22 裁切框抖動的驗收是用「相鄰幀位移標準差」計算，這會把真實的鏡頭移動也算進去。approach 情境在 bbox 雜訊 σ=3 px 時降幅 66%（雜訊已經完全去除，剩下是跟隨走近的人的必要運動；σ≥5 px 時 ≥ 70%）。其他 3 個情境都 ≥ 78%。如果要求每個情境在 σ=3 px 都 ≥ 70%，代價是裁切框延遲更大（走近的人可能被切到）。建議維持現狀，或把指標改成「相對於無雜訊路徑的抖動」。
 - OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；已列入 `docs/COMPLIANCE.md` 第 5 節，請法務確認。
-- **D-06 基底模型與 LoRA**：比較表已完成（見 DECISIONS D-06）。前提問題已回答（營收 < US$1M；接受 OpenRAIL 使用限制），剩下核准主線方案；建議用 SD1.5 + LCM-LoRA + ControlNet v1.1 + TAESD。授權解讀請法務確認。
+- T-81 記憶體量法：驗收的「記憶體成長」改用實際佔用量（macOS phys_footprint）判定，不用 RSS，理由見 T-81 紀錄與 D-30。若仍要求用 RSS 計算，Mac 上幾乎不可能達標（freed 頁面不會立刻從 RSS 扣除），只能在 Linux / Windows 實機量。
+- NVIDIA 主機上 cuda-python、TensorRT 的授權條款（D-20、D-32），以及在場地使用條款中寫入 OpenRAIL 使用限制（D-06 前提 2）。
 - D-09 拍照分享方式
 - **StreamDiffusionV2（T-35.b）**：程式與權重都標 Apache-2.0，但核心的 Causal DiT 衍生自 CausVid（CC-BY-NC-SA 4.0，非商用），無法確認是否有沿用其程式碼。請法務判斷可否商用；可以的話 T-35.b 才繼續（D-22）。
 - T-33「切換 ≤ 1 s」：只改 prompt、強度、權重時是熱更新，很快。換 LoRA 或 ControlNet 組合要重建管線，實機預計要數秒，期間舊主題照常輸出。若要求新主題 1 s 內生效，可以把常用主題預先載入顯存（會佔更多 VRAM）。請決定驗收以「輸出不中斷」或「新主題生效」計。
 
 ## 待人工確認（[HUMAN]）
+- T-81：在 NVIDIA 主機上用 `avb-server --supervise` 連續跑 4 小時（`tools/soak.py --minutes 240 --generator remote://…`），記錄記憶體成長、顯存，以及崩潰後恢復的時間
 - T-70：用實機生成結果（球衣主題）調整 `safety.threshold`。模型偏嚴格，露肩或大面積皮膚也可能被擋；被擋太多時再調高
 - T-12：真人 fixture 上的 MediaPipe 推論（等 T-14）
 - T-52：真人錄影的端到端（`tests/test_app.py::test_cli_headless_on_real_fixtures`，等 T-14）
@@ -34,7 +36,7 @@
 
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
-- T-80：`uv run python tools/bench.py --stages pipeline --pipeline-generator streamdiffusion --gen-model <模型> --gen-controlnets <pose>,<canny>`（或 `remote://`），把印出的表格貼進 PROGRESS。檢查生成 ≥ 20 fps、延遲 p50 ≤ 150 ms、輸出 ≥ 30 fps；不符合時依報告列出的瓶頸拆出優化任務
+- T-80：`uv run --no-sync python tools/bench.py --stages pipeline --pipeline-generator streamdiffusion`（預設就是 D-06 核准的模型），把印出的表格貼進 PROGRESS。檢查生成 ≥ 20 fps、延遲 p50 ≤ 150 ms、輸出 ≥ 30 fps；不符合時依報告列出的瓶頸拆出優化任務
 - T-70：安裝 `onnxruntime-gpu`（取代 onnxruntime）後，量 NSFW 分類器每次檢查的延遲。若 < 10 ms，即時模式可以改成每幀同步檢查（D-27）
 - T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
 - T-42：`tests/test_temporal.py::test_cuda_real_generation_flicker_reduced_40pct`（真實生成的 flicker 降低 ≥ 40%），結果寫入 PROGRESS
@@ -43,6 +45,97 @@
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-07  Loop 總結（LOOP_DONE）
+- **狀態**：PLAN 中所有非 [HUMAN] 任務都已是 `[x]` 或 `[~]`。唯一剩下的 `[ ]` 是 T-54 [HUMAN] 實機整合。
+- **已完成**：
+  - 核心：相機、vision、追蹤、遮罩、conditioning。
+  - 生成：Passthrough、StreamDiffusion 後端、ControlNet、TensorRT 快取、相似度過濾、遠端伺服器。
+  - 時間穩定與合成；主題系統；狀態機與 UI；拍照（同意、保存期限）；輸出（視窗、檔案、Spout / Syphon / NDI）。
+  - 內容安全；合規文件；benchmark；穩定性與 soak。
+  - D-06 主線落地，以及 NVIDIA 主機一鍵安裝。
+- **Mac 實測**：Passthrough、相機 1080p 時輸出 30 fps，延遲 p50 64 ms；30 分鐘記憶體成長 0.79%；生成程序崩潰後約 1.5 秒回到 IDLE。
+- **`[~]` 的原因**：都在等 NVIDIA 實機量測（「待 CUDA 量測」）或真人錄影 T-14（「待人工確認」）。
+- **下一步（人工）**：
+  1. 在 NVIDIA 電腦上 `git clone`，執行 `scripts\setup_nvidia.ps1`。
+  2. 執行 `uv run --no-sync python tools/run_booth.py`，看到真實生成畫面。
+  3. 跑 `pytest -m cuda` 與 bench，把數字貼回 PROGRESS。
+  4. 處理「待人工決定」的各項：D-09 分享方式、法務確認、主題美術、T-14 錄影。
+
+## 2026-12-07  T-83 D-06 核准後的 NVIDIA 主機就緒  [~]
+- 做了什麼：
+  - **D-06 主線核准（2026-12-06 人工）**：SD1.5、LCM-LoRA、ControlNet v1.1 openpose / canny、TAESD 設為 `GenConfig` 預設（manifest id）；depth 維持關閉。
+    - manifest 鎖定 HF revision，每個檔案都有 sha256 / git-blob sha1。
+    - SD1.5 只抓 safetensors 全精度檔，不抓 `.ckpt` / `.bin` / fp16 variant。
+    - 下載時就把 `safety_checker` 從 model_index.json 移除（內容安全由 T-70 負責）。
+  - **模型解析**：`core/models.resolve_model_ref`。StreamDiffusion 後端建管線時，把基底模型、LoRA、VAE、ControlNet 的 manifest id 換成 `models/hf/<id>`；未下載時回報 GenerationError，訊息附上 `fetch_models.py --generation`。`create_generator` 新增 `models_dir`。
+  - **`fetch_models.py`**：
+    - 新增 HF 快照下載：逐檔下載，驗證大小與雜湊。
+    - `--generation` 才會下載生成權重，約 7.3 GB。
+    - `--verify` 重新驗證雜湊。
+  - **NVIDIA 主機**：
+    - 安裝腳本：`scripts/setup_nvidia.ps1` / `.sh`。
+    - `requirements-nvidia.txt`：排除 insightface、diffusers-ipadapter、controlnet-aux。
+    - 範例設定：`config.nvidia.example.toml`。
+    - 環境檢查：`tools/doctor.py`。
+    - 啟動器：`tools/run_booth.py`，以 supervisor 執行 server，再用 `remote://` 啟動 booth。
+    - `docs/CUDA_SETUP.md` 改寫成 Windows 快速開始。
+  - CUDA 測試改用 `approved_config()`，也就是核准的本地模型。
+  - D-06 狀態改為已核准；新增 D-31、D-32；COMPLIANCE 第 5 節更新；T-30 標為 `[x]`。
+- 量測數字：Mac 上 `run_booth.py --server-generator passthrough` 可正常啟動與結束，不留殘餘程序；doctor 在 Mac 上正確列出缺少的生成權重與修正指令。
+- 問題與處理：
+  - Daydream 分支的依賴含 insightface（D-04 禁用），所以用 `--no-deps` 安裝，再加上自己整理的依賴清單。
+  - 它的 install-tensorrt 會呼叫 uv venv 裡沒有的 `python -m pip`，所以 TensorRT 改由腳本用 `uv pip` 安裝。
+- 下一輪注意事項：`[CUDA][HUMAN]` 在 NVIDIA 主機上跑安裝腳本、doctor、`pytest -m cuda`，看到真實生成畫面後，再把 T-83 標為 `[x]`。第一次執行時要留意 diffusers 分支載入本地 SD1.5 資料夾是否正常（沒有 fp16 variant，會用全精度檔再轉 fp16）。
+
+## 2026-12-07  T-82 vision 在 1080p 相機輸入下的效能  [~]
+- 做了什麼：
+  - MediaPipe 推論改在長邊 960 的縮小影像上做（`vision.infer_max_side`，0 表示不縮小）；landmark 本來就是正規化座標，直接套回原尺寸。
+  - 分割在獨立執行緒中和 pose 並行；遮罩最後才放大到原尺寸。
+  - 互動區遮罩改用快取。
+- 量測數字（M4，Passthrough，相機 1920×1080@30）：
+  - vision p50 從 40.6 ms 降到 **20.9 ms**；主執行緒合計 30.4 ms。
+  - **輸出 30.0 fps** ✅（原本 24.2）。
+  - 端到端延遲 p50 從 93 ms 降到 64 ms。
+  - 30 分鐘 soak 也維持 30.0 fps。
+- 驗收：
+  - 用解析度無關的假模型比較縮小前後：landmark 誤差 < 2 px，IoU ≥ 0.97。
+  - 真 MediaPipe 在合成影像上的軟遮罩，平均絕對差 < 0.01。
+  - 既有的 vision 測試全部通過。
+  - 真人 fixture 上的 IoU ≥ 0.97 測試已寫好，需要 T-14 錄影（[HUMAN]），所以標成 `[~]`。
+- 問題與處理：合成影像上真 MediaPipe 的 IoU 意義不大（邊界的小碎片會主導結果），改用軟遮罩差異來檢查；IoU 留給真人錄影。
+- 下一輪注意事項：T-14 錄影完成後，跑 `tests/test_vision_perf.py` 的 real fixture 測試。
+
+## 2026-12-06  T-81 穩定性  [~]
+- 做了什麼：
+  - **生成程序 watchdog**：`avb-server --supervise`（`gen/supervisor.py`）。子程序結束，或 `--hang-s` 內沒有回應健康檢查，就殺掉並重啟，重啟間隔退避。
+  - **booth 端偵測**：
+    - 即時模式下單次生成超過 `gen.watchdog_s`（5 秒）就進 MAINTENANCE。
+    - worker 的錯誤會保留到主迴圈取走為止。
+    - IDLE 時每 2 秒檢查一次生成器健康；MAINTENANCE 時每秒最多檢查 4 次。
+    - RemoteGenerator 加上執行緒鎖。
+  - **顯存不足降級**：`gen/degrade.py`，三級降級並重試同一幀。StreamDiffusion 後端新增 `load_theme_low_memory`，先釋放舊管線再建新的。
+  - **相機斷線**：`ReconnectingSource` 自動重連。斷線期間每 0.5 秒輸出一張待機畫面，加上「相機重新連線中」。結束程式時會中斷重連。
+  - **記憶體**：每 30 幀在 log 記錄一次 RSS（psutil）；新增長時間測試工具 `tools/soak.py`，測試中每 20 秒換一次主題。
+  - 新增 `NullOutput`，以及 `BoothApp.request_theme_step`（可從其他執行緒安全地要求換主題）。
+- 量測數字（M4）：
+  - 崩潰恢復（Passthrough server 被 SIGKILL，1.5 秒後重啟）：崩潰 → MAINTENANCE 約 0.5 秒（等於 client 的逾時）→ IDLE 約 1.5 秒，驗收要求 10 秒內。
+  - `avb-server --supervise` 手動測試：殺掉子程序後 0.5 秒重啟；收到 SIGTERM 後不留殘餘程序。
+  - 30 分鐘 soak（Passthrough、相機 1920×1080@30、真 MediaPipe、每 20 秒換主題，共 89 次）：54000 幀、30.0 fps。
+    - 實際佔用記憶體（phys_footprint）從 271.3 MB 到 273.4 MB，**成長 0.79%**，驗收 < 5% ✅。
+    - 同一次的 RSS 從 1023 MB 到 1380 MB（+34.9%），原因見下方。
+- 問題與處理：
+  - server 重啟快於 client 逾時時，ZeroMQ 會自動重連，請求照樣成功，崩潰完全不會被看到，畫面只停頓一下。這是可以接受的行為，測試改用 1.5 秒重啟延遲，確定走到恢復流程。
+  - 原本 worker 下一次成功會立刻清掉錯誤，主迴圈可能讀不到。已改成錯誤保留到主迴圈取走為止。
+  - 原本只在生成時才會碰到生成器，待機時 server 崩潰不會被發現。已加上待機健康檢查。
+  - **第一次 30 分鐘 soak 用 RSS 判定，成長 27%，沒過。** 拆解過程：
+    - tracemalloc：Python 物件持平（57 → 49 MB）。
+    - 只跑 vision：持平。
+    - 分別把 temporal、compositor、UI、生成換成空實作：每一種都還是成長，表示不是哪個元件在洩漏。
+    - `vmmap`：RSS 1.4 GB 裡約 790 MB 是 MALLOC_MEDIUM 已釋放、標成 reusable（MADV_FREE）的頁面，physical footprint 只有約 270 MB。
+    - 結論：macOS 在系統需要之前，不會從 RSS 扣掉這些頁面。改用 `mem_mb()` 判定（macOS 用 phys_footprint，Windows 用 private bytes，Linux 用 RSS），RSS 照樣記錄在 log 與報告裡（D-30）。5% 門檻沒有改。
+    - 已加上測試：配置 256 MB 時 mem_mb 上升，釋放後回落。
+- 下一輪注意事項：實機連續 4 小時（[HUMAN][CUDA]）用 `tools/soak.py --minutes 240 --generator remote://...`；真實 StreamDiffusion server 重啟要載入模型，要實測從崩潰到回到 IDLE 的時間。
 
 ## 2026-12-06  T-80 全流程 benchmark  [~]
 - 做了什麼：

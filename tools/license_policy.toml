@@ -29,8 +29,9 @@ allow = [
 ]
 
 # Extra licenses acceptable only for model weights (commercial use permitted;
-# conditions recorded in docs/DECISIONS.md). Empty until reviewed (see D-06).
-allow_models = []
+# conditions recorded in docs/DECISIONS.md). Approved by a human on 2026-12-06 (D-06):
+# OpenRAIL family use restrictions (Attachment A) are passed on in the venue terms.
+allow_models = ["CreativeML OpenRAIL-M", "OpenRAIL", "OpenRAIL++", "OpenRAIL++-M"]
 
 # Packages never checked (this project itself).
 exempt = ["avb"]

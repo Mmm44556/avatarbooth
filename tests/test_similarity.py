@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 
@@ -101,14 +100,12 @@ def test_factory_wraps_local_not_remote() -> None:
 
 # ------------------------------------------------------------------------- CUDA
 
-CUDA_MODEL = os.environ.get("AVB_CUDA_TEST_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5")
-
 
 def _sd(tmp_engines: str):
-    from avb.gen.streamdiffusion_backend import SDBackendConfig, StreamDiffusionGenerator
+    from avb.gen.streamdiffusion_backend import StreamDiffusionGenerator, approved_config
 
     return StreamDiffusionGenerator(
-        SDBackendConfig(model_id=CUDA_MODEL, acceleration="tensorrt", engine_dir=tmp_engines),
+        approved_config(acceleration="tensorrt", engine_dir=tmp_engines),
         theme=ThemeParams(prompt="a football player, stadium", strength=0.5, steps=2),
     )
 

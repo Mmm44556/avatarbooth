@@ -6,31 +6,87 @@ StreamDiffusion 不放進 `uv.lock`：它的 `setup.py` 遇到 CPU 版 torch 會
 | 元件 | 版本 |
 |---|---|
 | StreamDiffusion | `daydreamlive/StreamDiffusion` @ `4c90d9e437aa28cca7cae1acfab1e52157261939`（2026-02-26，Apache-2.0） |
-| torch / torchvision | 依 CUDA 版本，從 PyTorch 官方 index 安裝（CUDA 版） |
+| torch / torchvision / xformers | 2.7.0 / 0.22.0 / 0.30（cu128 index） |
+| TensorRT（選用） | 10.12.0.36 ＋ cuDNN 9.7.1.26 |
 
 T-31 的程式是照這個 commit 的 `src/streamdiffusion/wrapper.py` 寫的。換 commit 前要重讀 API，並重跑 `make test-cuda`。
 
-## 步驟
+## 快速開始（Windows，RTX 4090/5090）
+前置：
+- 已安裝 NVIDIA 驅動，能執行 `nvidia-smi`；需要支援 CUDA 12.8，RTX 50 系列要 570 版以上。
+- 已安裝 Git。
+- 已安裝 [uv](https://docs.astral.sh/uv/)：`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`。
+- Python 不用另外裝，uv 會依 `.python-version` 自動下載 3.10。
+
+```powershell
+git clone <repo URL> avatar
+cd avatar
+# 一鍵安裝：依賴、CUDA torch、StreamDiffusion、模型（約 7 GB）、config.toml、環境檢查
+powershell -ExecutionPolicy Bypass -File scripts\setup_nvidia.ps1
+# 要用 TensorRT（更快，第一次啟動要建 engine，約 10–20 分鐘）：
+#   powershell -ExecutionPolicy Bypass -File scripts\setup_nvidia.ps1 -TensorRT
+#   然後在 config.toml 把 [gen] acceleration 改成 "tensorrt"
+```
+最後一步會印出 `tools/doctor.py` 的報告，每一項 `FAIL` 都附修正指令。看到 `READY for generator = streamdiffusion` 就可以啟動：
+
+```powershell
+uv run --no-sync python tools/run_booth.py              # 生成伺服器（受 supervisor 保護）＋ booth 視窗
+uv run --no-sync python tools/run_booth.py -- --source demo.mp4   # 用影片代替相機
+```
+- 第一次啟動要載入模型，xformers 約 1 分鐘，TensorRT 第一次要建 engine。
+- 視窗按鍵：← → 切換主題，`p` 拍照（`y`／`n` 同意或取消），`h` 顯示 HUD，`f` 全螢幕，`q` 或 Esc 離開。
+- 相機編號、輸出解析度、旋轉等設定在 `config.toml`（範本：`config.nvidia.example.toml`）。
+
+**重要：在 NVIDIA 主機上一律用 `uv run --no-sync`。** 一般的 `uv run` / `uv sync` 會照 `uv.lock` 同步，把 CUDA 版 torch、StreamDiffusion 等 lockfile 以外的套件移除。不小心移除的話，重跑 `setup_nvidia.ps1` 即可。
+
+### 之後更新程式（Mac 上 push 之後）
+```powershell
+git pull
+uv run --no-sync python tools/doctor.py --generator streamdiffusion
+```
+- `pyproject.toml` 或 `requirements-nvidia.txt` 有變動時，重跑 `setup_nvidia.ps1`。已下載的模型會跳過，只檢查大小。
+- `models/manifest.toml` 有變動時，重跑 `uv run --no-sync python tools/fetch_models.py --generation`。
+
+### Linux
 ```bash
-git clone <this repo> && cd avatar
-uv sync --extra cuda                     # 專案本身 + torch
-# 1) 換成 CUDA 版 torch（依顯卡驅動選 cu12x）
-uv pip install --reinstall --index-url https://download.pytorch.org/whl/cu128 torch torchvision
-# 2) StreamDiffusion（鎖 commit；需要已裝好 CUDA 版 torch，所以關掉 build isolation）
-uv pip install --no-build-isolation \
-  "streamdiffusion @ git+https://github.com/daydreamlive/StreamDiffusion@4c90d9e437aa28cca7cae1acfab1e52157261939"
-# 3) 確認
-uv run python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name())"
-make test-cuda
+bash scripts/setup_nvidia.sh [--tensorrt] [--onnx-gpu]
+uv run --no-sync python tools/run_booth.py
+```
+
+### 腳本做了什麼（要手動排錯時參考）
+1. `uv sync --inexact`：專案本身與 `uv.lock` 裡的依賴。
+2. `uv pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.7.0 torchvision==0.22.0 xformers==0.0.30`：PyPI 上 Windows 的 torch 只有 CPU 版。xformers 0.0.30 綁定 torch 2.7.0。
+3. `uv pip install -r requirements-nvidia.txt`：StreamDiffusion 實際需要的依賴，已排除 insightface 等禁用套件（D-32）。
+4. `uv pip install --no-deps "streamdiffusion @ git+...@4c90d9e…"`：鎖定 commit，不裝它自己宣告的依賴。
+5. 選用：TensorRT 10.12 ＋ cuDNN 9.7（＋ Windows 用的 triton-windows）；`onnxruntime-gpu`，讓內容安全分類器跑在 GPU 上。
+6. `fetch_models.py --generation` 下載的模型：
+   - MediaPipe。
+   - NSFW 分類器。
+   - D-06 核准的 SD1.5 ＋ LCM-LoRA ＋ ControlNet openpose / canny ＋ TAESD。
+   - 全部鎖定 revision 並驗證雜湊，存到 `models/`，不進 git。
+7. 複製 `config.nvidia.example.toml` 成 `config.toml`（已存在就不動），然後執行 `tools/doctor.py`。
+
+### 驗證
+```powershell
+uv run --no-sync python tools/make_synthetic_fixtures.py   # 測試用的合成影片（Windows 沒有 make）
+uv run --no-sync pytest -q -m cuda                         # 真實生成的測試（D-06 核准的本地模型）
+uv run --no-sync python tools/bench.py --stages pipeline --pipeline-generator streamdiffusion
 ```
 
 ## 授權注意
-- 生成主機上 `make licenses` 會擋下 NVIDIA 專屬授權的 `nvidia-*` 套件，以及 git 版 diffusers 分支等。逐一確認條款後，在 `tools/license_policy.toml` 加上附理由的覆寫（T-32 會處理 TensorRT）。
-- **基底模型、LoRA、ControlNet 只能用 D-06 核准的項目。** 核准前可以用候選模型做開發測試（例如 `AVB_CUDA_TEST_MODEL`），但不得寫進預設設定。
-- **不要用** StreamDiffusion 範例裡的 `KBlueLeaf/kohaku-v2.1`（CC-BY-NC-ND），也不要用 IP-Adapter-FaceID / InsightFace（D-04）。
+- 在生成主機上執行 `uv run --no-sync python tools/check_licenses.py` 時，NVIDIA 專屬授權的套件（TensorRT、部分 cuda-python 版本）和 git 版 diffusers 分支可能被擋下。逐一確認條款後，在 `tools/license_policy.toml` 加上附理由的覆寫（D-20、D-32）。
+- **生成權重只能用 D-06 核准的項目。** 目前核准的是 SD1.5 主線（2026-12-06）。SDXL 等其他候選只能用 `AVB_CUDA_TEST_MODEL` 做內部評估，不得寫進預設設定。
+- **不要用** StreamDiffusion 範例裡的 `KBlueLeaf/kohaku-v2.1`（CC-BY-NC-ND），也不要用 IP-Adapter-FaceID / InsightFace（D-04）。這也是安裝時用 `--no-deps` 的原因。
 
-## 跑生成伺服器
+## 只跑生成伺服器（booth 在另一台機器）
 ```bash
-uv run avb-server --generator streamdiffusion --bind tcp://0.0.0.0:5555 --config config.toml
+uv run --no-sync avb-server --supervise --generator streamdiffusion --bind tcp://0.0.0.0:5555 --config config.toml
 ```
-`config.toml` 裡的 `[gen]` 要設定 `base_model`（核准後的模型）、`lcm_lora`、`vae_model`。
+- `[gen]` 預設就是核准的模型（D-31），不用另外設定。
+- `--supervise` 讓 server 以子程序執行，崩潰或 15 秒沒有回應（`--hang-s`）時自動重啟。
+- booth 端用 `--generator remote://<主機>:5555` 連線，`[gen] transport` 設成 `"jpeg"`。server 重啟期間畫面顯示「準備中」，恢復後自動回到待機（D-30）。
+
+## 效能與穩定性量測
+- 全流程：`uv run --no-sync python tools/bench.py --stages pipeline --pipeline-generator remote://127.0.0.1:5555`（或 `streamdiffusion` 加上 `--gen-*` 參數），結果寫入 `reports/bench_pipeline.json`。
+- 長時間測試：`uv run --no-sync python tools/soak.py --minutes 240 --generator remote://127.0.0.1:5555`，結果寫入 `reports/soak.json`（T-81 實機 4 小時）。
+- 內容安全分類器若要用 GPU，請以 `onnxruntime-gpu` 取代 `onnxruntime`（D-27）。
