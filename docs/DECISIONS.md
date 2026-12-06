@@ -20,7 +20,10 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 ## D-06 基底模型（待人工核准）
 狀態：**未核准**。下面是 T-30 整理的草案（資料取自 2026-12-06 的 Hugging Face 模型卡 / LICENSE 檔、GitHub API）。人工核准前，任何生成權重都不得設為預設（check_licenses 會強制）。授權解讀不是法律意見，商用前請法務確認。
 
-### 前提問題（請人工回答，答案會決定選項）
+### 前提問題（2026-12-06 人工回答）
+- 回答：1 = **沒有超過**（Stability Community License 的模型註冊後可以商用）；2 = **可以接受**（OpenRAIL 使用限制寫進場地使用條款）。
+- 主線方案本身仍待人工明確核准；核准前生成權重維持 `approved = false`。
+
 1. **公司（含關係企業）年營收是否超過 US$1M？** 超過的話，Stability AI Community License 的模型（SD-Turbo、SDXL-Turbo、SD3.5）要另外取得 Enterprise 授權。
 2. 能不能接受 OpenRAIL 系列授權的「使用限制」（Attachment A：禁止違法、傷害、未經同意的個資利用等）？以服務形式提供時，要把這些限制寫進使用條款或場地告知。
 
