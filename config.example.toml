@@ -1,0 +1,19 @@
+# Copy to config.toml and edit. Every key is optional; see src/avb/config.py.
+source = "0"
+theme = "default"
+generator = "passthrough"
+output = "window"
+
+[camera]
+width = 1920
+height = 1080
+fps = 30
+
+[gen]
+width = 512
+height = 512
+
+[display]
+width = 1080
+height = 1920
+rotate = 0

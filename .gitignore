@@ -1,0 +1,16 @@
+# runtime artifacts / privacy: never commit
+models/*
+!models/manifest.toml
+photos/
+reports/
+fixtures/real/
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.DS_Store

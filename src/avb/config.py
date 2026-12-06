@@ -1,0 +1,226 @@
+"""Central configuration.
+
+Precedence (lowest -> highest): dataclass defaults < ``config.toml`` < CLI overrides.
+TOML sections map 1:1 to the nested dataclasses below (``[camera]``, ``[vision]`` ...);
+top-level scalar keys map to :class:`AppConfig` fields. Unknown keys are errors so
+typos never silently fall back to defaults.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import sys
+import types
+import typing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover - exercised on 3.10 only
+    import tomli as tomllib
+
+
+class ConfigError(ValueError):
+    """Invalid configuration (unknown key, wrong type, bad value)."""
+
+
+@dataclass
+class CameraConfig:
+    width: int = 1920
+    height: int = 1080
+    fps: int = 30
+    manual_exposure: bool = False
+    exposure: float | None = None
+    white_balance: int | None = None
+
+
+@dataclass
+class VisionConfig:
+    num_poses: int = 3
+    enter_frames: int = 5
+    exit_frames: int = 30
+    # Interaction zone, normalized (x0, y0, x1, y1) in camera coordinates.
+    interaction_zone: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+    mask_ema: float = 0.6
+    face_landmarks: bool = False
+
+
+@dataclass
+class GestureConfig:
+    raise_hand_s: float = 0.8
+    frame_hands_s: float = 1.0
+    cooldown_s: float = 2.0
+
+
+@dataclass
+class GenConfig:
+    width: int = 512
+    height: int = 512
+    transport: str = "jpeg"  # "jpeg" | "raw"
+    jpeg_quality: int = 90
+    timeout_ms: int = 1000
+    passthrough_delay_ms: float = 0.0
+
+
+@dataclass
+class OutputConfig:
+    width: int = 1080
+    height: int = 1920
+    rotate: int = 0  # 0 | 90 | 180 | 270
+    screen: int = 0
+    fps: int = 30
+
+
+@dataclass
+class StateConfig:
+    idle_to_live_s: float = 0.5
+    live_to_idle_s: float = 2.0
+    consent_timeout_s: float = 8.0
+    countdown_s: float = 3.0
+    share_display_s: float = 10.0
+    auto_rotate_themes: bool = False
+
+
+@dataclass
+class PhotoConfig:
+    directory: str = "photos"
+    retention_hours: float = 24.0
+    # D-09 is undecided; the privacy-safe default stores nothing.
+    share_mode: str = "display_only"  # "display_only" | "lan_qr"
+
+
+@dataclass
+class ServerConfig:
+    generator: str = "passthrough"
+    bind: str = "tcp://127.0.0.1:5555"
+    trt: bool = False
+
+
+@dataclass
+class AppConfig:
+    source: str = "0"
+    theme: str = "default"
+    generator: str = "passthrough"
+    output: str = "window"
+    headless: bool = False
+    sync: bool = False
+    mirror: bool = True
+    hud: bool = False
+    themes_dir: str = "themes"
+    models_dir: str = "models"
+    camera: CameraConfig = field(default_factory=CameraConfig)
+    vision: VisionConfig = field(default_factory=VisionConfig)
+    gestures: GestureConfig = field(default_factory=GestureConfig)
+    gen: GenConfig = field(default_factory=GenConfig)
+    display: OutputConfig = field(default_factory=OutputConfig)
+    state: StateConfig = field(default_factory=StateConfig)
+    photo: PhotoConfig = field(default_factory=PhotoConfig)
+    server: ServerConfig = field(default_factory=ServerConfig)
+
+    def validate(self) -> None:
+        if self.display.rotate not in (0, 90, 180, 270):
+            raise ConfigError(f"display.rotate must be 0/90/180/270, got {self.display.rotate}")
+        if self.gen.transport not in ("jpeg", "raw"):
+            raise ConfigError(f"gen.transport must be 'jpeg' or 'raw', got {self.gen.transport!r}")
+        if self.photo.share_mode not in ("display_only", "lan_qr"):
+            raise ConfigError(f"photo.share_mode invalid: {self.photo.share_mode!r}")
+        if not 0.0 <= self.vision.mask_ema <= 1.0:
+            raise ConfigError("vision.mask_ema must be within [0, 1]")
+        x0, y0, x1, y1 = self.vision.interaction_zone
+        if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+            raise ConfigError(f"vision.interaction_zone invalid: {self.vision.interaction_zone}")
+        for name in ("width", "height"):
+            if getattr(self.gen, name) <= 0 or getattr(self.gen, name) % 8:
+                raise ConfigError(f"gen.{name} must be a positive multiple of 8")
+
+
+def _coerce(value: Any, tp: Any, where: str) -> Any:
+    """Check/convert a TOML or CLI value against a (simple) type annotation."""
+    origin = typing.get_origin(tp)
+    if origin in (typing.Union, types.UnionType):
+        args = typing.get_args(tp)
+        if value is None and type(None) in args:
+            return None
+        errors = []
+        for arg in args:
+            if arg is type(None):
+                continue
+            try:
+                return _coerce(value, arg, where)
+            except ConfigError as e:
+                errors.append(str(e))
+        raise ConfigError(f"{where}: {value!r} does not match {tp}")
+    if origin is tuple:
+        args = typing.get_args(tp)
+        if not isinstance(value, (list, tuple)) or len(value) != len(args):
+            raise ConfigError(f"{where}: expected {len(args)}-item list, got {value!r}")
+        return tuple(
+            _coerce(v, a, f"{where}[{i}]") for i, (v, a) in enumerate(zip(value, args, strict=True))
+        )
+    if tp is bool:
+        if isinstance(value, bool):
+            return value
+        raise ConfigError(f"{where}: expected bool, got {value!r}")
+    if tp is int:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        raise ConfigError(f"{where}: expected int, got {value!r}")
+    if tp is float:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        raise ConfigError(f"{where}: expected float, got {value!r}")
+    if tp is str:
+        if isinstance(value, str):
+            return value
+        raise ConfigError(f"{where}: expected str, got {value!r}")
+    raise ConfigError(f"{where}: unsupported type {tp}")  # pragma: no cover
+
+
+def _apply(obj: Any, data: dict[str, Any], prefix: str = "") -> None:
+    hints = typing.get_type_hints(type(obj))
+    fields = {f.name for f in dataclasses.fields(obj)}
+    for key, value in data.items():
+        where = f"{prefix}{key}"
+        if key not in fields:
+            raise ConfigError(f"unknown config key: {where}")
+        current = getattr(obj, key)
+        if dataclasses.is_dataclass(current):
+            if not isinstance(value, dict):
+                raise ConfigError(f"{where}: expected a table/section")
+            _apply(current, value, prefix=f"{where}.")
+        else:
+            setattr(obj, key, _coerce(value, hints[key], where))
+
+
+def load_config(
+    path: str | Path | None = None, overrides: dict[str, Any] | None = None
+) -> AppConfig:
+    """Build an :class:`AppConfig` from defaults, an optional TOML file and overrides.
+
+    ``overrides`` uses dotted keys, e.g. ``{"gen.width": 768, "headless": True}``.
+    """
+    cfg = AppConfig()
+    if path is not None:
+        p = Path(path)
+        if not p.is_file():
+            raise ConfigError(f"config file not found: {p}")
+        with p.open("rb") as f:
+            try:
+                data = tomllib.load(f)
+            except tomllib.TOMLDecodeError as e:
+                raise ConfigError(f"{p}: {e}") from e
+        _apply(cfg, data)
+    for dotted, value in (overrides or {}).items():
+        *parents, leaf = dotted.split(".")
+        nested: dict[str, Any] = {leaf: value}
+        for parent in reversed(parents):
+            nested = {parent: nested}
+        _apply(cfg, nested)
+    cfg.validate()
+    return cfg
+
+
+def config_to_dict(cfg: AppConfig) -> dict[str, Any]:
+    return dataclasses.asdict(cfg)
