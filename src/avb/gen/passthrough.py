@@ -32,13 +32,18 @@ def cartoonize(rgb: np.ndarray, levels: int = 8) -> np.ndarray:
 
 
 def grade(rgb: np.ndarray, tint: tuple[int, int, int] | None, amount: float) -> np.ndarray:
-    """Luminance-preserving tint: blend toward ``tint`` scaled by each pixel's luminance."""
+    """Luminance-preserving tint: blend toward ``tint`` scaled by each pixel's luminance.
+
+    out = (1 - a) * rgb + a * (tint / 255) * Y(rgb), with Y the BT.601 luma. That is one
+    linear map per pixel, applied as a single 3x3 color matrix (``cv2.transform``).
+    """
     if tint is None or amount <= 0:
         return rgb
-    lum = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)[..., None] / 255.0
-    tinted = lum * np.asarray(tint, np.float32)[None, None, :]
-    out = cv2.addWeighted(rgb.astype(np.float32), 1.0 - amount, tinted, amount, 0.0)
-    return np.clip(out, 0, 255).astype(np.uint8)
+    luma = np.array([0.299, 0.587, 0.114], np.float32)
+    m = (1.0 - amount) * np.eye(3, dtype=np.float32) + amount * np.outer(
+        np.asarray(tint, np.float32) / 255.0, luma
+    )
+    return cv2.transform(rgb, m)
 
 
 def _wait_until(deadline: float) -> None:
