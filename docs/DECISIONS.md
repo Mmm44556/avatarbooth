@@ -176,6 +176,15 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 鏡像在合成器內做一次，只翻轉相機衍生的圖層（生成圖和遮罩）。背景板與疊加框是設計好的素材，永遠不翻，裡面的文字（例如隊名）才看得懂。對左右對稱的主題，結果等同於把整張成品翻轉一次。
 - 調色和邊緣光只作用在人像，背景板保持設計原樣。full_frame 模式則調整整張畫面。
 
+## D-25 輸出（T-51）
+- 視窗用 OpenCV `imshow`，不用 pygame：OpenCV 已經是依賴，可以少一個套件，全螢幕、移動視窗、讀按鍵也都夠用。
+- 舞台輸出套件（全部是選配、延遲 import、不進 uv.lock）：
+  - Spout：`SpoutGL` 0.1.2，BSD-3-Clause，只支援 Windows。
+  - Syphon：`syphon-python` 0.2.0，MIT（GitHub LICENSE），只支援 macOS。Syphon framework 本身是 BSD-2。
+  - NDI：`ndi-python` 6.3.2.6 是 MIT 包裝，但底層的 **NDI SDK / Runtime 是 Vizrt 的專屬授權**。可以免費使用，但有商標與標示要求，散布時也有條款。商用前請人工確認 NDI SDK 授權條款。
+  - 第二螢幕定位：`screeninfo` 0.8.1，MIT。
+- 輸出影片採固定幀率，依時間戳放置（缺幀重複、太早到丟棄），讓 headless 輸出和輸入時間軸對得上。
+
 ---
 
 ## 授權表
@@ -193,7 +202,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | torch, diffusers, transformers | 生成 | BSD / Apache-2.0 | T-31 確認 |
 | TensorRT | 加速 | NVIDIA 專屬授權（SLA） | ⚠️ 自營主機使用可；販售整機前請法務確認散布條款（D-20） |
 | 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |
-| Spout / Syphon / NDI 套件 | 輸出到 TouchDesigner | 各自條款（NDI SDK 有專屬授權） | T-51 確認 |
+| SpoutGL / syphon-python / ndi-python / screeninfo | 輸出到 TouchDesigner、第二螢幕 | BSD-3 / MIT / MIT / MIT（NDI SDK 本身是 Vizrt 專屬授權） | ✅ 選配；NDI 商用前請確認 SDK 條款（D-25） |
 | NSFW 分類器 | 內容安全 | 待選 | T-70 確認 |
 | pytest, ruff, hatchling, tomli | 開發 / 建置 / 3.10 讀 TOML | MIT | ✅ |
 | InsightFace 預訓練權重 | — | 非商用 | ⛔ 禁用（D-04） |

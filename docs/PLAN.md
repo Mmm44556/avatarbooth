@@ -131,7 +131,7 @@
 - 做什麼：SPEC 4.13。
 - 驗收：用合成 VisionResult 序列驅動所有轉移（含逾時、拒絕、生成異常 → MAINTENANCE → 恢復），每條轉移都有測試。
 
-### [ ] T-51 輸出
+### [~] T-51 輸出
 - deps：T-41
 - 做什麼：SPEC 4.11 Window、File；Spout/Syphon/NDI 依平台實作（套件授權記錄）。
 - 驗收：FileOutput 幀數與時間戳正確；Window 在無螢幕環境可用離屏/假視窗測試；`[HUMAN]` TouchDesigner 能收到 Spout/Syphon/NDI 畫面。

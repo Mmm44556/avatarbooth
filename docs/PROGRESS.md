@@ -28,6 +28,7 @@
 
 ## 待人工確認（[HUMAN]）
 - T-12：真人 fixture 上的 MediaPipe 推論（等 T-14）
+- T-51：TouchDesigner 能收到畫面。Windows 用 `uv pip install SpoutGL`，再執行 `avb --output spout`；macOS 用 `uv pip install syphon-python`，再執行 `--output syphon`；NDI 需要先安裝 NDI Runtime 和 `ndi-python`，再執行 `--output ndi`。實機視窗輸出（全螢幕、第二螢幕、旋轉）也要看過一次
 
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
@@ -38,6 +39,25 @@
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-51 輸出  [~]
+- 做了什麼：`booth/output.py`。
+  - `WindowOutput`：用 OpenCV 視窗，沒有引入 pygame，見 D-25。
+    - 支援全螢幕、F 鍵切換、`display.rotate`。
+    - 按鍵對應：P 拍照、Y / N 同意與拒絕、← / → 換主題、H 切換 HUD、Q / Esc 離開。方向鍵同時對應 Windows、Linux、macOS 三種碼。
+    - 第二螢幕的位置用選配套件 screeninfo（MIT）查詢。
+    - 後端可以注入，測試不需要螢幕。
+  - `FileOutput`：mp4（mp4v）、avi（MJPG）、PNG 序列（`file:dir/`）。依時間戳放進固定幀率的位置：缺幀時重複上一幀，太早到的幀丟掉，所以輸出影片的時間軸和輸入一致；會記錄重複與丟棄的數量。
+  - `SpoutOutput`（SpoutGL）、`SyphonOutput`（syphon-python，Metal）、`NdiOutput`（ndi-python）：API 都是照各 repo 的原始碼和範例寫的。選配套件採延遲 import，沒有安裝時給出清楚錯誤，不進 uv.lock。
+  - `open_output(spec)`：對應 SPEC 4.15 的 `--output`；headless 模式拒絕使用視窗輸出。
+  - 輸出模組不做鏡像（鏡像在合成器，D-24），只做最後的旋轉。
+- 測試：
+  - mp4 / avi 各 45 幀：幀數、時間戳（i·1000/fps，誤差 ±1 ms）、每格是正確的那一幀。
+  - PNG 缺幀補幀與太早到的幀丟棄（無損，逐格精確比對）。
+  - 旋轉方向；假視窗：按鍵、全螢幕切換、BGR 與旋轉、位置。
+  - Spout / Syphon / NDI 用假模組驗證呼叫順序與格式；缺套件時的錯誤訊息；factory。
+  - `make check` 286 passed、8 skipped。
+- `[HUMAN]`：TouchDesigner 接收、實機視窗，已列入「待人工確認」。
 
 ## 2026-12-06  T-50 狀態機  [x]
 - 做了什麼：
