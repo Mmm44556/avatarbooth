@@ -41,6 +41,28 @@
 
 ---
 
+## 2026-12-06  T-60 拍照流程  [x]
+- 做了什麼：
+  - `booth/photo.py` 的 `PhotoStore`。
+    - 檔名是 `<到期 unix 秒>_<token>.jpg`：到期時間就在檔名裡，清除不需要索引檔，重開機也能照常清除。
+    - token 是 128 bit 隨機值，之後也作為分享連結的金鑰，所以不寫進 log。
+    - 先寫 `.part` 再原子性改名，避免提供寫到一半的檔案。
+    - `save(frame, consent=True)` 若沒有明確同意會直接拒絕；`get(token)` 只回傳未過期的照片（比對時用 constant-time compare）；`purge()` 刪除過期檔和殘留的 `.part`。
+  - 整合進 `BoothApp`。
+    - 狀態機出現 CONSENT→COUNTDOWN（同意）時才記下同意；拒絕、逾時、離開或進入 MAINTENANCE 都會清除。
+    - 擷取的是當幀不含 UI 的合成圖，存檔後立刻清除同意紀錄。
+    - 啟動時和每 60 s 清除一次過期照片。
+    - log 只記錄 `photo: saved | display_only` 和到期時間，不記錄 token。
+  - `share_mode = "display_only"`（預設，因為 D-09 未定）：拍照只在 SHARE 畫面顯示，**永遠不存**。`lan_qr` 才建立 PhotoStore。
+- 測試：
+  - 攔截檔案系統（`open`、`os.open`、`cv2.imwrite`、`Path.write_bytes`、`Path.replace`）：逾時、拒絕、沒有要求拍照三種情況都沒有任何寫入，連 photos 資料夾都不會建立。
+  - 同意後只寫入 photos 資料夾、只有一張；內容等於不含 UI 的擷取圖（JPEG 誤差 < 3）；到期 = 拍攝時間 + 24 h。
+  - display_only 模式即使同意也不寫入。
+  - 假時鐘：剛好 24 h 到期、逐張清除。
+  - app 會自動清除前次留下的過期照片；token 隨機且無法猜測。
+  - `make check` 310 passed、9 skipped。
+- 下一輪注意事項：T-61 的區網網頁用 `PhotoStore.get(token)`；SHARE 畫面顯示 QR code（`last_photo.token`）。
+
 ## 2026-12-06  T-53 UI 疊加層與 HUD  [x]
 - 做了什麼：
   - `booth/ui.py` 的 `UIOverlay`：依狀態顯示 UI。

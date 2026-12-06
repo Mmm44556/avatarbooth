@@ -31,6 +31,7 @@ import numpy as np
 
 from avb.booth.compositor import Compositor
 from avb.booth.conditioning import Conditioned, Conditioner
+from avb.booth.photo import Photo, PhotoStore
 from avb.booth.state import Action, BoothStateMachine, State
 from avb.booth.temporal import TemporalStabilizer
 from avb.booth.theme import Theme, ThemeLibrary
@@ -107,6 +108,7 @@ class BoothApp:
         force_live: bool = False,
         clock: Callable[[], float] = time.perf_counter,
         ui: bool | None = None,
+        photos: PhotoStore | None = None,
     ) -> None:
         self.cfg = cfg
         self.source, self.vision, self.gen, self.output = source, vision, generator, output
@@ -135,6 +137,10 @@ class BoothApp:
         self.pending_keys: list[str] = []
         self.last_capture: np.ndarray | None = None
         self._capture_pending = False
+        self.photos = photos  # None: "display_only" share mode, nothing is ever stored
+        self.last_photo: Photo | None = None
+        self._consent = False  # set by CONSENT->COUNTDOWN, cleared after the capture
+        self._next_purge = 0.0
         show_ui = (not cfg.headless) if ui is None else ui
         self.ui = UIOverlay(cw, ch, cfg.ui.language, cfg.ui.font, cfg.ui.hints) if show_ui else None
         self.hud_on = bool(cfg.hud)
@@ -226,7 +232,13 @@ class BoothApp:
         stages: dict[str, float] = {"vision": round(t_vision_ms, 3)}
         step = self.state.update(vis, self.gen_healthy, self.pending_keys)
         self.pending_keys = []
+        for tr in step.transitions:
+            if tr.src is State.CONSENT and tr.dst is State.COUNTDOWN:
+                self._consent = True
+            elif tr.dst in (State.LIVE, State.IDLE, State.MAINTENANCE):
+                self._consent = False  # declined, timed out, finished or interrupted
         actions = self._apply(step.actions)
+        self._purge_photos()
         t1 = self.clock()
         stages["state"] = round((t1 - t0) * 1000, 3)
 
@@ -257,6 +269,7 @@ class BoothApp:
         if self._capture_pending:
             self.last_capture = frame.copy()
             self._capture_pending = False
+            info.update(self._store_capture(self.last_capture))
 
         shown = frame
         if self.ui is not None:
@@ -301,6 +314,23 @@ class BoothApp:
             self._log.write(json.dumps(rec, ensure_ascii=False) + "\n")
         self._last_record = rec
         return rec
+
+    def _store_capture(self, frame: np.ndarray) -> dict[str, Any]:
+        consent, self._consent = self._consent, False
+        if self.photos is None:
+            return {"photo": "display_only"}
+        if not consent:  # cannot happen through the state machine; refuse anyway
+            return {"photo": "refused_no_consent"}
+        self.last_photo = self.photos.save(frame, consent=True)
+        return {"photo": "saved", "photo_expires_s": self.last_photo.expires_s}  # no token
+
+    def _purge_photos(self) -> None:
+        if self.photos is None:
+            return
+        now = self.photos.clock()
+        if now >= self._next_purge:
+            self.photos.purge()
+            self._next_purge = now + 60.0
 
     def _probe_generator(self) -> None:
         try:
@@ -407,6 +437,11 @@ class BoothApp:
         generator = create_generator(cfg.generator, cfg.gen)
         generator.warmup()
         output = open_output(cfg.output, cfg.display, cfg.headless)
+        photos = (
+            PhotoStore(cfg.photo.directory, cfg.photo.retention_hours)
+            if cfg.photo.share_mode == "lan_qr"
+            else None
+        )
         return cls(
             cfg,
             source=source,
@@ -416,4 +451,5 @@ class BoothApp:
             themes=themes,
             log_path=log_path,
             force_live=force_live,
+            photos=photos,
         )
