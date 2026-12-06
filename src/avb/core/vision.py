@@ -3,14 +3,23 @@
 The MediaPipe models sit behind three small protocols (:class:`PoseDetector`,
 :class:`PersonSegmenter`, :class:`FaceDetector`) so the rest is testable with fakes.
 ``mediapipe`` itself is imported lazily inside the MediaPipe implementations.
+
+Performance (T-82): the models run on a copy of the frame scaled to ``infer_max_side``
+(long side, default 960; MediaPipe's own networks take 256 px inputs, so a 1080p frame
+only costs more conversion and mask upsampling), landmarks are normalized and map back
+to full-resolution pixels exactly, and the mask is cleaned and smoothed at the small size
+and upsampled once at the end. Segmentation runs in its own thread, in parallel with pose
+(MediaPipe releases the GIL), so vision latency is the slower of the two, not the sum.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+import cv2
 import numpy as np
 
 from avb.core.filters import MaskSmoother
@@ -188,12 +197,17 @@ class Vision:
         interaction_zone: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0),
         mask_ema: float = 0.6,
         gestures: GestureDetector | None = None,
+        infer_max_side: int = 960,
+        parallel: bool = True,
     ) -> None:
         self.pose, self.segmenter, self.face = pose, segmenter, face
         self.gestures = gestures
         self.zone = interaction_zone
         self.tracker = PersonTracker(enter_frames=enter_frames, exit_frames=exit_frames)
         self.smoother = MaskSmoother(alpha=mask_ema)
+        self.infer_max_side = infer_max_side  # 0 = run the models at full resolution
+        self._pool = ThreadPoolExecutor(1, thread_name_prefix="avb-seg") if parallel else None
+        self._zone_mask: np.ndarray | None = None
 
     @classmethod
     def from_config(
@@ -219,15 +233,40 @@ class Vision:
             interaction_zone=tuple(vision_cfg.interaction_zone),
             mask_ema=vision_cfg.mask_ema,
             gestures=GestureDetector.from_config(gesture_cfg) if gesture_cfg else None,
+            infer_max_side=vision_cfg.infer_max_side,
         )
+
+    def _small(self, rgb: np.ndarray) -> np.ndarray:
+        h, w = rgb.shape[:2]
+        m = self.infer_max_side
+        if not m or max(h, w) <= m:
+            return rgb
+        s = m / max(h, w)
+        return cv2.resize(rgb, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+
+    def _zone(self, h: int, w: int) -> np.ndarray | None:
+        x0, y0, x1, y1 = self.zone
+        if (x0, y0, x1, y1) == (0.0, 0.0, 1.0, 1.0):
+            return None
+        if self._zone_mask is None or self._zone_mask.shape != (h, w):
+            z = np.zeros((h, w), np.float32)
+            z[int(y0 * h) : int(np.ceil(y1 * h)), int(x0 * w) : int(np.ceil(x1 * w))] = 1
+            self._zone_mask = z
+        return self._zone_mask
 
     def process(self, frame_id: int, timestamp_ms: int, rgb: np.ndarray) -> VisionResult:
         h, w = rgb.shape[:2]
         scale = np.array([w, h], np.float32)
+        small = self._small(rgb)
+        seg = (
+            self._pool.submit(self.segmenter.segment, small, timestamp_ms)
+            if self._pool is not None
+            else None
+        )
 
         dets = []
-        for obs in self.pose.detect(rgb, timestamp_ms):
-            xy = obs.landmarks * scale
+        for obs in self.pose.detect(small, timestamp_ms):
+            xy = obs.landmarks * scale  # normalized: exact at any inference size
             box = bbox_from_landmarks(xy, obs.visibility, w, h)
             if in_zone(box, self.zone, w, h):
                 dets.append(Detection(box, (xy, obs.visibility)))
@@ -235,7 +274,7 @@ class Vision:
 
         faces = []
         if self.face is not None:
-            faces = [f * scale for f in self.face.detect(rgb, timestamp_ms)]
+            faces = [f * scale for f in self.face.detect(small, timestamp_ms)]
 
         persons = []
         for tr in tracks:
@@ -253,17 +292,23 @@ class Vision:
             )
         _assign_faces(persons, faces)
 
-        prob, classes = self.segmenter.segment(rgb, timestamp_ms)
-        mask = self.smoother(prob)
-        x0, y0, x1, y1 = self.zone
-        if (x0, y0, x1, y1) != (0.0, 0.0, 1.0, 1.0):
-            zone_mask = np.zeros_like(mask)
-            zone_mask[int(y0 * h) : int(np.ceil(y1 * h)), int(x0 * w) : int(np.ceil(x1 * w))] = 1
-            mask = mask * zone_mask
+        prob, classes = (
+            seg.result() if seg is not None else self.segmenter.segment(small, timestamp_ms)
+        )
+        mask = self.smoother(prob)  # cleaned and smoothed at the inference size
+        if mask.shape != (h, w):
+            mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
+            if classes is not None:
+                classes = cv2.resize(classes, (w, h), interpolation=cv2.INTER_NEAREST)
+        zone = self._zone(h, w)
+        if zone is not None:
+            mask = mask * zone
         events = self.gestures.update(persons, timestamp_ms) if self.gestures else []
         return VisionResult(frame_id, timestamp_ms, persons, mask, classes, events)
 
     def close(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
         for m in (self.pose, self.segmenter, self.face):
             if m is not None:
                 m.close()
