@@ -77,3 +77,74 @@ def pose_error_images(
         [(p.landmarks, p.visibility) for p in detect_ref(ref_img)],
         [(p.landmarks, p.visibility) for p in detect_out(out_img)],
     )
+
+
+# ------------------------------------------------------------- temporal (SPEC 4.8)
+
+
+def _flow(cur_cam: np.ndarray, prev_cam: np.ndarray) -> np.ndarray:
+    from avb.booth.temporal import FlowEstimator
+
+    return FlowEstimator(scale=1.0).backward(cur_cam, prev_cam)
+
+
+def flicker(
+    prev_out: np.ndarray,
+    out: np.ndarray,
+    prev_cam: np.ndarray,
+    cam: np.ndarray,
+    static_px: float = 0.5,
+) -> float:
+    """Mean abs difference of consecutive outputs over camera-static pixels (flow < 0.5 px),
+    in 0..255 levels (averaged over channels). nan if nothing is static."""
+    flow = _flow(cam, prev_cam)
+    static = np.hypot(flow[..., 0], flow[..., 1]) < static_px
+    if not static.any():
+        return float("nan")
+    d = np.abs(out.astype(np.float32) - prev_out.astype(np.float32)).mean(axis=-1)
+    return float(d[static].mean())
+
+
+def warp_error(
+    prev_out: np.ndarray,
+    out: np.ndarray,
+    prev_cam: np.ndarray,
+    cam: np.ndarray,
+    mask: np.ndarray | None = None,
+) -> float:
+    """Mean abs error between ``out`` and ``prev_out`` warped by the camera flow, inside
+    ``mask`` (person mask, >= 0.5) or the whole frame."""
+    from avb.booth.temporal import warp
+
+    flow = _flow(cam, prev_cam)
+    warped = warp(prev_out, flow)
+    d = np.abs(out.astype(np.float32) - warped.astype(np.float32)).mean(axis=-1)
+    sel = mask >= 0.5 if mask is not None else np.ones(d.shape, bool)
+    return float(d[sel].mean()) if sel.any() else float("nan")
+
+
+def ghost_extent(
+    out: np.ndarray,
+    clean: np.ndarray,
+    gt_mask: np.ndarray,
+    prev_masks: list[np.ndarray] | None = None,
+    thresh: float = 30.0,
+) -> float:
+    """Length (px) of the ghost trail behind a moving object.
+
+    A trail pixel is one the object covered in a recent frame (``prev_masks``) but not
+    now (``gt_mask``), where the output still differs from the clean frame by more than
+    ``thresh`` levels. Returns the largest distance from such a pixel to the object's
+    current ground-truth position (0 if none). Without ``prev_masks`` every pixel outside
+    ``gt_mask`` counts, which also includes generator flicker unrelated to motion.
+    """
+    import cv2
+
+    diff = np.abs(out.astype(np.float32) - clean.astype(np.float32)).mean(axis=-1) > thresh
+    outside = ~gt_mask.astype(bool)
+    region = outside
+    if prev_masks:
+        region = outside & np.logical_or.reduce([m.astype(bool) for m in prev_masks])
+    dist = cv2.distanceTransform(outside.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    sel = diff & region
+    return float(dist[sel].max()) if sel.any() else 0.0

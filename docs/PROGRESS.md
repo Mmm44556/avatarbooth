@@ -32,11 +32,42 @@
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 - T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
+- T-42：`tests/test_temporal.py::test_cuda_real_generation_flicker_reduced_40pct`（真實生成的 flicker 降低 ≥ 40%），結果寫入 PROGRESS
 - T-34：`AVB_BENCH_MODEL=<候選模型> AVB_BENCH_CONTROLNETS=<openpose 模型>,<canny 模型> make bench`，把 `reports/bench_gen.json` 印出的表格貼進 PROGRESS；`make test-cuda` 跑 ≥ 20 fps 驗收
 - T-33：`tests/test_controlnet.py` 的 cuda 測試（換主題不中斷且 ≤ 1 s；有 ControlNet 時姿態誤差較低，後者另需 T-14 真人錄影）。也要實測換 LoRA 背景重建時，兩條管線同時佔用的顯存
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-42 時間穩定  [~]
+- 做了什麼：
+  - `booth/temporal.py` 的 `TemporalStabilizer`：`out = a·gen + (1−a)·warp(out_prev)`。光流用 DIS（FAST preset），在半解析度的相機輸入上計算反向光流再放大。相機輸入就是生成輸入，所以和生成圖在同一個座標系。
+  - 每個像素的混合權重 a：
+    - 靜止且對齊可信時用 `alpha_static` = 0.25。
+    - 光流越大，或光度誤差越大（相機影像 vs 對齊後的上一幀，**取 RGB 最大值**），a 越接近 1。
+    - 剛露出或剛重置的像素，a 至少是 1/(n+1)（n = 一致歷史的幀數），也就是先做累積平均。
+  - 指標放在 `booth/metrics.py`：
+    - `flicker`：相機靜止像素（光流 < 0.5 px）上相鄰兩幀的平均差。
+    - `warp_error`：人像遮罩內，前一幀依光流對齊後和這一幀的誤差。
+    - `ghost_extent`：拖影長度。只計算物體前幾幀覆蓋、這一幀沒覆蓋的區域中，輸出和乾淨幀差異 > 30 的像素，到真值位置的最大距離。
+- 量測（合成 fixture，Passthrough 加雜訊：逐像素 σ=8 加上每幀整體色偏 σ=4，90 幀）：
+
+  | 情境 | flicker 原始 → 處理後 | 降幅 | 拖影 |
+  |---|---|---|---|
+  | crossing | 10.0 → 2.8 | 72% | 0 px |
+  | approach | 10.1 → 2.1 | 79% | 0 px |
+  | three_people | 10.0 → 2.7 | 73% | 0 px |
+  | enter_exit | 10.0 → 2.2 | 78% | 0 px |
+
+  每幀耗時：512×896 p50 7.7 ms（M4），其中光流 3.4 ms。
+- 問題與處理：
+  - 第一版最大拖影 8.6 px：紅衣和綠草的灰階相近，光度檢查抓不到錯誤的光流。改用 RGB 最大差異。
+  - 還剩 1 px 的殘影：剛露出的像素只有一幀歷史，那一幀剛好是 Passthrough 卡通邊緣閃爍的幀。加上 1/(n+1) 的累積平均規則後消失。
+  - approach 情境有一個像素「離人 6 px、和乾淨幀差 48」。查證後發現相機在那裡連續 4 幀完全靜止，是乾淨參考幀本身因為人靠近，自適應閾值多長出一圈卡通邊緣，屬於生成器閃爍，不是移動物體的拖影；穩定器壓住它是正確行為。所以 `ghost_extent` 定義成只算「物體曾經在的區域」。不限區域的數字也列出來供參考：approach 6.0 px、three_people 4.5 px，都來自 Passthrough 邊緣光暈。另外有反向測試：不用光流的簡單混合會被量到 ≥ 20 px 拖影。
+- 下一輪注意事項：
+  - 管線（T-52）在換主題或裁切框大跳動時要呼叫 `reset()`。
+  - 相似度過濾略過的幀（重複上一張生成圖），可以照常送進穩定器。
+  - 如果效能吃緊，可以改用 DIS ULTRAFAST，或整個 alpha 都在半解析度計算。
 
 ## 2026-12-06  T-41 合成器  [x]
 - 做了什麼：
