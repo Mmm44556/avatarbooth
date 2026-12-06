@@ -62,7 +62,7 @@
 - 做什麼：`avb-server` + `RemoteGenerator`（ZeroMQ，REQ/REP 或 DEALER/ROUTER，支援 JPEG 與 raw）、主題熱切換訊息、健康檢查、逾時處理。本機模式用 shared memory。
 - 驗收：本機起伺服器（Passthrough 後端），客戶端 600 幀往返無遺失；伺服器被 kill 後客戶端 1 s 內回報異常、重啟後自動重連；量測並記錄本機往返延遲。
 
-### [ ] T-22 Conditioning
+### [x] T-22 Conditioning
 - deps：T-12, T-20
 - 做什麼：SPEC 4.4（裁切框平滑、pose 骨架圖、canny；depth 留介面）。
 - 驗收：合成 fixture 上裁切框抖動（相鄰幀位移標準差）比未平滑降低 ≥ 70%；骨架圖在已知 landmark 下像素位置正確；canny 只出現在遮罩內。

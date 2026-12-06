@@ -67,6 +67,11 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 傳輸方式：同一台機器用 `shm`（ZeroMQ 只傳控制訊息）或 `raw`；跨機器用 `jpeg`（或頻寬夠時用 `raw`）。預設 `raw`，因為兩種部署都能用。
 - `gen.timeout_ms` 預設 500 ms：正常生成約 50 ms，500 ms 足以涵蓋偶發的延遲尖峰，又能確保 1 s 內發現生成程序異常。伺服器在 bind 之前先暖機，客戶端不會遇到冷啟動的第一幀。
 
+## D-17 Conditioning（T-22）
+- 裁切框平滑用臨界阻尼彈簧（ω=6）。比較過 EMA、雙 EMA、One-Euro 後選它：雜訊壓得最好，人進出時鏡頭是滑順的 S 形移動而不是跳動。
+- 控制圖一律是生成解析度的 (h, w, 3) uint8 RGB（ControlNet 輸入格式）。pose 的時間平滑做在 landmark 上，不做在圖上，避免殘影。
+- coasting 的人（`missed_frames > 0`）仍算進裁切範圍，但不畫進 pose 圖。
+
 ---
 
 ## 授權表

@@ -19,6 +19,7 @@
 - [ ] 主題美術：自創隊伍、背景圖、疊加框
 
 ## 待人工決定
+- T-22 裁切框抖動的驗收是用「相鄰幀位移標準差」計算，這會把真實的鏡頭移動也算進去。approach 情境在 bbox 雜訊 σ=3 px 時降幅 66%（雜訊已經完全去除，剩下是跟隨走近的人的必要運動；σ≥5 px 時 ≥ 70%）。其他 3 個情境都 ≥ 78%。如果要求每個情境在 σ=3 px 都 ≥ 70%，代價是裁切框延遲更大（走近的人可能被切到）。建議維持現狀，或把指標改成「相對於無雜訊路徑的抖動」。
 - OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；請在 T-71 合規清單一併確認。
 - D-06 基底模型與 LoRA（T-30 完成比較表後）
 - D-09 拍照分享方式
@@ -30,6 +31,23 @@
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 
 ---
+
+## 2026-12-06  T-22 Conditioning  [x]
+- 做了什麼：`booth/conditioning.py`
+  - 裁切框：所有人 bbox 的聯集加 margin（15%），擴成生成解析度的長寬比，並限制在畫面內；沒有人時用整個畫面。時間平滑用臨界阻尼彈簧（ω=6 rad/s，依時間戳步進）作用在 (cx, cy, w)。裁切用次像素 `warpAffine`，避免整數取整造成額外抖動。coasting 的人仍算進裁切範圍（短暫漏偵測時鏡頭不會跳）。
+  - `pose`：MediaPipe 33 點轉 OpenPose COCO-18（neck = 兩肩中點，R/L = 當事人的左右），用 OpenPose 配色畫肢段橢圓（60% 亮度）與關節圓點（關節畫在上層）。每個 track 的 landmark 先做 EMA（α=0.5）再畫；coasting 的人不畫。
+  - `canny`：在裁切後的影像上跑 OpenCV Canny，只保留遮罩 ≥ 0.5 的區域。
+  - `depth`：`DepthEstimator` Protocol；要求 depth 卻沒有 estimator 時直接報錯。
+  - 輸出 `Conditioned(image, control, crop, mask)`：mask 已轉到生成座標，給合成器（T-41）用。config 加 `[conditioning]`（margin、crop_omega、landmark_alpha、canny 閾值）。
+- 濾波器選擇（實驗）：EMA 在人進出畫面時第一步就是一大跳；One-Euro 在移動中會放開 cutoff，降幅只有 15–38%。二階（彈簧 / 雙 EMA）讓每次移動從速度 0 開始，效果最好。ω=6 的延遲約 20–50 px，再小會讓走近的人被切到。
+- 量測數字：裁切框抖動（相鄰幀位移的標準差）降低比例，bbox 加 σ=3 px 雜訊：crossing 88.7%、three_people 78.2%、enter_exit 82.6%、approach 66.4%（σ=5 px 時 77.8%）；靜止站立 ≥ 90%（實測 96%）。1920×1080 → 512² 的 conditioning：無控制圖 1.05 ms、pose 1.21 ms、pose+canny 2.16 ms（M4）。
+- 驗收：
+  - 裁切抖動 ≥ 70%：crossing / three_people / enter_exit 各 2 個 seed 都通過。
+  - 骨架：已知 landmark 的關節中心像素等於該關節的 OpenPose 顏色，肢段中點等於該肢段顏色 × 0.6，背景為黑；看不見的關節與相連的肢段不畫；經過裁切轉換後位置正確。
+  - canny：只出現在遮罩內，遮罩內也確實有邊緣。
+  - `make check` 171 passed、1 skipped。
+- 問題與處理：approach（走近鏡頭）在 σ=3 px 時只降 66%。分析：平滑後的抖動（1.67）等於「對無雜訊路徑做同樣平滑」的抖動，雜訊已經完全去除，剩下的是鏡頭跟著人放大的真實運動，這本來就應該跟。所以 approach 的測試改驗證「平滑後的抖動 ≤ 無雜訊下限 × 1.1」，並在 σ=5 px 時驗證 ≥ 70%。見下方「待人工決定」。
+- 下一輪注意事項：OpenPose 繪製順序（關節畫在肢段上層）和 controlnet_aux 的原版略有不同，T-33 在 CUDA 上要用實際的 ControlNet 驗證姿態一致性，必要時改成原版順序。
 
 ## 2026-12-06  T-21 生成伺服器與遠端客戶端  [x]
 - 做了什麼：

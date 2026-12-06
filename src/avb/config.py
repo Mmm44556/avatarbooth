@@ -59,6 +59,15 @@ class GestureConfig:
 
 
 @dataclass
+class ConditioningConfig:
+    margin: float = 0.15  # crop margin around the people, fraction of their box
+    crop_omega: float = 6.0  # crop spring stiffness (rad/s); higher = follows faster
+    landmark_alpha: float = 0.5  # pose-map landmark EMA weight of the newest frame
+    canny_low: int = 100
+    canny_high: int = 200
+
+
+@dataclass
 class GenConfig:
     width: int = 512
     height: int = 512
@@ -117,6 +126,7 @@ class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     gestures: GestureConfig = field(default_factory=GestureConfig)
+    conditioning: ConditioningConfig = field(default_factory=ConditioningConfig)
     gen: GenConfig = field(default_factory=GenConfig)
     display: OutputConfig = field(default_factory=OutputConfig)
     state: StateConfig = field(default_factory=StateConfig)
