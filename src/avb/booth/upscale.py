@@ -1,0 +1,39 @@
+"""Generation resolution -> output resolution (SPEC 4.12, T-43).
+
+Default: unsharp mask at the *source* resolution, then OpenCV cubic resize. Sharpening
+before upscaling costs a quarter of the pixels and does not amplify the interpolation
+ringing. No model, no license risk. An AI upscaler (optional, GPU host only) must have
+its license confirmed in DECISIONS before it may be added here.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+METHODS = {
+    "linear": cv2.INTER_LINEAR,
+    "cubic": cv2.INTER_CUBIC,
+    "lanczos": cv2.INTER_LANCZOS4,
+}
+
+
+class Upscaler:
+    """Callable ``(img, w, h) -> (h, w, 3)``; plugs into ``Compositor(upscale=...)``."""
+
+    def __init__(self, method: str = "cubic", sharpen: float = 0.4, sigma: float = 1.0) -> None:
+        if method not in METHODS:
+            raise ValueError(f"method must be one of {sorted(METHODS)}, got {method!r}")
+        if sharpen < 0 or sigma <= 0:
+            raise ValueError("sharpen must be >= 0 and sigma > 0")
+        self.method, self.interp = method, METHODS[method]
+        self.sharpen, self.sigma = sharpen, sigma
+
+    def __call__(self, img: np.ndarray, w: int, h: int) -> np.ndarray:
+        if self.sharpen > 0:
+            blur = cv2.GaussianBlur(img, (0, 0), self.sigma)
+            img = cv2.addWeighted(img, 1.0 + self.sharpen, blur, -self.sharpen, 0.0)
+        if img.shape[1] == w and img.shape[0] == h:
+            return img
+        interp = cv2.INTER_AREA if w < img.shape[1] else self.interp
+        return cv2.resize(img, (w, h), interpolation=interp)

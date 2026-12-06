@@ -18,6 +18,7 @@ from avb.core.types import GenRequest, GenResult
 from avb.gen.base import GenerationError, ThemeParams
 
 _SPIN_MS = 2.0  # final stretch is busy-waited; sleep() can overshoot by ~1 ms
+_SLEEP_CHUNK_S = 0.004
 
 
 def cartoonize(rgb: np.ndarray, levels: int = 8) -> np.ndarray:
@@ -52,7 +53,8 @@ def _wait_until(deadline: float) -> None:
         if remaining <= 0:
             return
         if remaining * 1000 > _SPIN_MS:
-            time.sleep(remaining - _SPIN_MS / 1000)
+            # short chunks: macOS timer coalescing can stretch one long sleep by ~25%
+            time.sleep(min(remaining - _SPIN_MS / 1000, _SLEEP_CHUNK_S))
 
 
 class PassthroughGenerator:

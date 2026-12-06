@@ -39,6 +39,17 @@
 
 ---
 
+## 2026-12-06  T-43 放大  [x]
+- 做了什麼：
+  - `booth/upscale.py` 的 `Upscaler(method, sharpen, sigma)`：先在原解析度做 unsharp mask，再用 cubic 放大。可選 linear / lanczos；縮小時自動用 INTER_AREA。可以直接當作 `Compositor(upscale=...)` 的放大函式。
+  - AI 放大：沒有接入。要先在 DECISIONS 確認授權，而且只在生成主機有餘裕時使用。
+  - `make bench` 新增 `upscale` 階段。
+  - **config 預設的生成解析度從 512×512 改成 512×896**（9:16，配合預設輸出 1080×1920），並新增驗證：生成解析度的長寬比必須和輸出內容一致（誤差 2% 內，會考慮 display.rotate），否則報錯並建議正確尺寸。原本的預設值會讓畫面被拉伸變形。
+  - 修正 Passthrough 模擬延遲：macOS 的 timer coalescing 會讓單次長 sleep 多睡約 25%（實測 33 ms 變 41 ms，T-34 記錄的偶發失敗就是這個原因）。改成每次最多睡 4 ms，最大超時 0.02 ms。測試容差沒有更動。
+- 量測（M4，512×896 → 1080×1920）：預設 p50 1.05 ms、p95 1.5 ms；lanczos 1.9 ms；不銳化 0.7 ms。驗收門檻 < 5 ms。
+- 測試：3 種方法 × 3 種尺寸的輸出大小；銳化增加細節且不改變平均色；平坦圖不產生振鈴；耗時 < 5 ms；可以接進合成器；長寬比驗證（含旋轉的 LED 牆）；bench 的 upscale 階段。`make check` 258 passed、8 skipped。
+- 下一輪注意事項：M5 從 T-50 狀態機開始。
+
 ## 2026-12-06  T-42 時間穩定  [~]
 - 做了什麼：
   - `booth/temporal.py` 的 `TemporalStabilizer`：`out = a·gen + (1−a)·warp(out_prev)`。光流用 DIS（FAST preset），在半解析度的相機輸入上計算反向光流再放大。相機輸入就是生成輸入，所以和生成圖在同一個座標系。
@@ -145,7 +156,7 @@
   6. 生成和相機 / 合成放在不同程序（T-21 已支援）。
 - 問題與處理：
   - T-31 的「換 LoRA 會重建」測試在 T-33 改成背景重建後，偶爾會在重建完成前就檢查。改成先 `wait_ready()` 再檢查，驗收條件不變。
-  - 有一次 `test_generator` 的 Passthrough 延遲誤差 8 ms，超過容差 5 ms，連跑 3 次都沒再出現。可能是 Mac 上排程造成的抖動，先觀察。
+  - 有一次 `test_generator` 的 Passthrough 延遲誤差 8 ms，超過容差 5 ms，連跑 3 次都沒再出現。已在 T-43 查明原因並修正：macOS 的 timer coalescing。
 
 ## 2026-12-06  T-33 ControlNet 與 LoRA  [~]
 - 做了什麼：

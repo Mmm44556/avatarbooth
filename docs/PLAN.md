@@ -119,7 +119,7 @@
 - 做什麼：SPEC 4.8 光流時間混合、flicker 與 warp_error 指標。
 - 驗收：用 Passthrough 加入人工雜訊（模擬逐幀生成閃爍）的合成 fixture：flicker 降低 ≥ 50%，且移動物體的拖影（真值位置與輸出邊緣的偏移）< 3 px；`[CUDA]` 在真生成上 flicker 相對未處理降低 ≥ 40%，結果寫入 PROGRESS。
 
-### [ ] T-43 放大
+### [x] T-43 放大
 - deps：T-41
 - 做什麼：SPEC 4.12 預設縮放 + 銳化；選配 AI 放大（授權確認後）。
 - 驗收：輸出尺寸正確；1080×1920 預設放大在 Mac 上 < 5 ms/幀（`make bench`）。

@@ -69,8 +69,9 @@ class ConditioningConfig:
 
 @dataclass
 class GenConfig:
+    # generation resolution; must have the same aspect as the output content (9:16 here)
     width: int = 512
-    height: int = 512
+    height: int = 896
     transport: str = "raw"  # "raw" | "jpeg" (across machines) | "shm" (same machine)
     jpeg_quality: int = 90
     timeout_ms: int = 500  # no reply in time -> generator reported unavailable
@@ -147,6 +148,11 @@ class AppConfig:
     photo: PhotoConfig = field(default_factory=PhotoConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
+    def content_size(self) -> tuple[int, int]:
+        """Output content size before display rotation (what the compositor renders)."""
+        d = self.display
+        return (d.height, d.width) if d.rotate in (90, 270) else (d.width, d.height)
+
     def validate(self) -> None:
         if self.display.rotate not in (0, 90, 180, 270):
             raise ConfigError(f"display.rotate must be 0/90/180/270, got {self.display.rotate}")
@@ -166,6 +172,13 @@ class AppConfig:
         for name in ("width", "height"):
             if getattr(self.gen, name) <= 0 or getattr(self.gen, name) % 8:
                 raise ConfigError(f"gen.{name} must be a positive multiple of 8")
+        cw, ch = self.content_size()
+        if abs((self.gen.width / self.gen.height) / (cw / ch) - 1.0) > 0.02:
+            raise ConfigError(
+                f"gen.width/height ({self.gen.width}x{self.gen.height}) must have the aspect "
+                f"of the output content ({cw}x{ch}), or the picture is distorted; e.g. "
+                f"{self.gen.width}x{round(self.gen.width * ch / cw / 8) * 8}"
+            )
 
 
 def _coerce(value: Any, tp: Any, where: str) -> Any:

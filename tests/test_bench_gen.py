@@ -72,6 +72,12 @@ def test_main_generation_stage_writes_reports(tmp_path: Path) -> None:
     assert "generation" in full["stages"] and "remote_roundtrip" not in full["stages"]
 
 
+def test_upscale_stage(tmp_path: Path) -> None:
+    assert bench.main(["--stages", "upscale", "--out-dir", str(tmp_path)]) == 0
+    up = json.loads((tmp_path / "bench.json").read_text())["stages"]["upscale"]
+    assert up["output"] == "1080x1920" and up["meets_5ms"] is True
+
+
 @pytest.mark.cuda
 @pytest.mark.slow
 @pytest.mark.skipif(not os.environ.get("AVB_BENCH_MODEL"), reason="set AVB_BENCH_MODEL")

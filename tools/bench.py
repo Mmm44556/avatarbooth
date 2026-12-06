@@ -1,7 +1,7 @@
 """Benchmark entry point for ``make bench``; writes ``reports/bench.json``.
 
-Stages so far: ``remote_roundtrip`` (T-21) and ``generation`` (T-34, also written to
-``reports/bench_gen.json``). Later tasks add upscale (T-43), end-to-end (T-52) and the
+Stages so far: ``remote_roundtrip`` (T-21), ``upscale`` (T-43) and ``generation`` (T-34,
+also written to ``reports/bench_gen.json``). Later tasks add end-to-end (T-52) and the
 full pipeline (T-80).
 
 Generation sweep: resolution x denoising steps x number of ControlNets, each measured
@@ -79,6 +79,28 @@ def bench_remote_roundtrip(frames: int = 600) -> dict[str, Any]:
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(5)
+    return out
+
+
+def bench_upscale(frames: int = 200) -> dict[str, Any]:
+    """Default upscaler (T-43): generation 512x896 -> output 1080x1920 (+ other methods)."""
+    from avb.booth.upscale import Upscaler
+
+    src, _ = bench_frame(512, 896)
+    out: dict[str, Any] = {"input": "512x896", "output": "1080x1920", "frames": frames}
+    for name, up in (
+        ("default (cubic + sharpen@source)", Upscaler()),
+        ("lanczos + sharpen@source", Upscaler("lanczos")),
+        ("cubic, no sharpen", Upscaler(sharpen=0.0)),
+    ):
+        up(src, 1080, 1920)
+        ms = []
+        for _ in range(frames):
+            t0 = time.perf_counter()
+            up(src, 1080, 1920)
+            ms.append((time.perf_counter() - t0) * 1000.0)
+        out[name] = _pct(ms)
+    out["meets_5ms"] = out["default (cubic + sharpen@source)"]["p50_ms"] < 5.0
     return out
 
 
@@ -248,7 +270,7 @@ def run_generation_stage(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     env = os.environ.get
     ap = argparse.ArgumentParser(description="avatarbooth benchmarks")
-    ap.add_argument("--stages", default="remote_roundtrip,generation")
+    ap.add_argument("--stages", default="remote_roundtrip,upscale,generation")
     ap.add_argument("--gen-model", default=env("AVB_BENCH_MODEL", ""))
     ap.add_argument(
         "--gen-controlnets",
@@ -277,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     if "remote_roundtrip" in stages:
         report["stages"]["remote_roundtrip"] = bench_remote_roundtrip()
+    if "upscale" in stages:
+        report["stages"]["upscale"] = bench_upscale()
+        print(json.dumps(report["stages"]["upscale"], indent=2))
     if "generation" in stages:
         gen = run_generation_stage(args)
         report["stages"]["generation"] = gen
