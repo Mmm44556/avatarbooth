@@ -94,10 +94,13 @@
 - 做什麼：`make bench` 加入生成段：不同解析度、步數、ControlNet 數量的 fps 與顯存。
 - 驗收：`[CUDA]` 產出表格到 `reports/bench_gen.json` 並寫入 PROGRESS；在 RTX 4090 等級上至少有一組設定達到 ≥ 20 fps（未達標時列出瓶頸與方案，拆出優化任務）。
 
-### [ ] T-35 StreamDiffusionV2 實驗（選配）
+### [~] T-35 StreamDiffusionV2 實驗（選配）
 - deps：T-34
 - 做什麼：以相同介面接 StreamDiffusionV2（確認授權並記錄），比較 fps、flicker、warp_error。
 - 驗收：`[CUDA]` 比較報告寫入 PROGRESS；由人工決定是否切換。
+- 拆分（2026-12-06）：
+  - [x] T-35.a 授權確認與整合評估（D-22）
+  - [!] T-35.b 轉接器與比較報告。deps：T-35.a、T-42（flicker / warp_error）。BLOCKED：授權待人工決定（見 PROGRESS「待人工決定」），另需 CUDA（Linux）主機
 
 ## M4 合成與主題
 

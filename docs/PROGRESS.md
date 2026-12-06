@@ -23,6 +23,7 @@
 - OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；請在 T-71 合規清單一併確認。
 - **D-06 基底模型與 LoRA**：比較表已完成（見 DECISIONS D-06）。前提問題已回答（營收 < US$1M；接受 OpenRAIL 使用限制），剩下核准主線方案；建議用 SD1.5 + LCM-LoRA + ControlNet v1.1 + TAESD。授權解讀請法務確認。
 - D-09 拍照分享方式
+- **StreamDiffusionV2（T-35.b）**：程式與權重都標 Apache-2.0，但核心的 Causal DiT 衍生自 CausVid（CC-BY-NC-SA 4.0，非商用），無法確認是否有沿用其程式碼。請法務判斷可否商用；可以的話 T-35.b 才繼續（D-22）。
 - T-33「切換 ≤ 1 s」：只改 prompt、強度、權重時是熱更新，很快。換 LoRA 或 ControlNet 組合要重建管線，實機預計要數秒，期間舊主題照常輸出。若要求新主題 1 s 內生效，可以把常用主題預先載入顯存（會佔更多 VRAM）。請決定驗收以「輸出不中斷」或「新主題生效」計。
 
 ## 待人工確認（[HUMAN]）
@@ -36,6 +37,15 @@
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-35 StreamDiffusionV2 實驗（拆分；T-35.a 完成）  [~]
+- 做了什麼：查證 StreamDiffusionV2 的授權與介面（clone @6961a5c、HF API、CausVid LICENSE），結果記在 D-22。
+- 發現：
+  - 程式碼和權重都標 Apache-2.0，基底 Wan2.1-1.3B 也是 Apache-2.0。
+  - 但 Causal DiT 衍生自 CausVid，而 CausVid 是 CC-BY-NC-SA 4.0。授權不明，依規則不進 runtime。
+- 拆分：T-35.a `[x]`；T-35.b `[!]`（需要人工的授權決定、T-42 的 flicker / warp_error、Linux CUDA 主機）。
+- 沒有新增程式碼，也沒有新增依賴。
+- 下一輪注意事項：接著做 M4（T-40 主題系統）。
 
 ## 2026-12-06  T-34 生成效能量測  [~]
 - 做了什麼：

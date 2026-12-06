@@ -149,6 +149,20 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 換主題時，LoRA 或 ControlNet 組合改變一律背景重建再交換；只改參數時熱更新。換主題的過程中不允許出現黑幀或停頓。
 - depth：目前不接。候選是 Depth Anything V2 **Small**（Apache-2.0）；同系列的 Base / Large / Giant 是 CC-BY-NC-4.0，禁用。另外搭配 ControlNet v1.1 depth（OpenRAIL）。正式接入前要在 manifest 記錄並經 D-06 核准。
 
+## D-22 StreamDiffusionV2 授權與整合評估（T-35.a）
+- 查證來源：GitHub `chenfengxu714/StreamDiffusionV2` @`6961a5c`（2026-09-14）、Hugging Face API、CausVid repo 的 LICENSE.md。
+- 授權：
+  - 程式碼標示 Apache-2.0（LICENSE、pyproject）。
+  - 權重 `jerryfeng/StreamDiffusionV2` 在 HF 標 apache-2.0。
+  - 基底 `Wan-AI/Wan2.1-T2V-1.3B` 是 apache-2.0。
+  - TAEHV 解碼器是 MIT。
+- **疑慮**：README 寫明 Causal DiT「builds upon CausVid」，而 CausVid（`tianweiy/CausVid`）的授權是 **CC-BY-NC-SA 4.0**（非商用）。推論程式中的 `models/wan/causal_model.py` 沒有標註來源，無法從原始碼確認是否有沿用 CausVid 的程式碼。依 LOOP 規則「授權不明確的東西不准進 runtime」，**暫不整合**，請人工（法務）判斷。
+- 整合評估（供決定時參考）：
+  - 以 chunk 為單位處理：每次 4 × `num_frame_per_block` 幀，延遲至少一個 chunk。預設 480×832、16 fps 輸出。
+  - 只支援 Linux。
+  - 鎖 `diffusers==0.35.1`、`numpy==1.24.4`，和 StreamDiffusion 的環境衝突，所以只能放在獨立的 `avb-server` 程序，用 T-21 協定連接。轉接器要做「逐幀進、逐幀出」的緩衝。
+- 結論：等授權決定後再做 T-35.b。主線維持 StreamDiffusion（D-18）。
+
 ---
 
 ## 授權表
@@ -162,7 +176,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | mediapipe（Python 套件，1.3.0） | 推論 | Apache-2.0 | ✅（間接依賴 matplotlib、Pillow〔MIT-CMU〕、sounddevice 等皆寬鬆授權） |
 | pyzmq 27.3.0 | 生成伺服器通訊 | BSD-3-Clause（內含 libzmq 4.3.5，MPL-2.0，未修改） | ✅ |
 | StreamDiffusion（daydreamlive 分支 @4c90d9e） | 即時生成管線 | Apache-2.0 | ✅（D-18） |
-| StreamDiffusionV2 | 實驗 | Apache-2.0（HF 模型卡標示） | T-35 確認 |
+| StreamDiffusionV2（程式 + 權重） | 實驗 | 標示 Apache-2.0；Causal DiT 衍生自 CausVid（CC-BY-NC-SA 4.0） | ❓ 授權不明，暫不進 runtime（D-22） |
 | torch, diffusers, transformers | 生成 | BSD / Apache-2.0 | T-31 確認 |
 | TensorRT | 加速 | NVIDIA 專屬授權（SLA） | ⚠️ 自營主機使用可；販售整機前請法務確認散布條款（D-20） |
 | 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |
