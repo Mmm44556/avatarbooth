@@ -8,6 +8,7 @@ dependencies = [
     "mediapipe>=0.10.20",
     "numpy>=1.26,<3",
     "opencv-contrib-python>=4.9",
+    "pillow>=10",
     "pyzmq>=26",
     "tomli>=2.0; python_version < '3.11'",
 ]

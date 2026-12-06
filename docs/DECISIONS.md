@@ -209,5 +209,6 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |
 | SpoutGL / syphon-python / ndi-python / screeninfo | 輸出到 TouchDesigner、第二螢幕 | BSD-3 / MIT / MIT / MIT（NDI SDK 本身是 Vizrt 專屬授權） | ✅ 選配；NDI 商用前請確認 SDK 條款（D-25） |
 | NSFW 分類器 | 內容安全 | 待選 | T-70 確認 |
+| Pillow | UI 文字（CJK）、StreamDiffusion 輸入轉換 | MIT-CMU | ✅（T-53 起列為直接依賴；字型不隨專案散布，使用系統字型或 `ui.font`） |
 | pytest, ruff, hatchling, tomli | 開發 / 建置 / 3.10 讀 TOML | MIT | ✅ |
 | InsightFace 預訓練權重 | — | 非商用 | ⛔ 禁用（D-04） |

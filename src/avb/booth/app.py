@@ -34,6 +34,7 @@ from avb.booth.conditioning import Conditioned, Conditioner
 from avb.booth.state import Action, BoothStateMachine, State
 from avb.booth.temporal import TemporalStabilizer
 from avb.booth.theme import Theme, ThemeLibrary
+from avb.booth.ui import UIOverlay, UIView
 from avb.booth.upscale import Upscaler
 from avb.core.types import GenRequest, GenResult, VisionResult
 from avb.gen.base import GenerationError, Generator
@@ -105,6 +106,7 @@ class BoothApp:
         log_path: str | Path | None = None,
         force_live: bool = False,
         clock: Callable[[], float] = time.perf_counter,
+        ui: bool | None = None,
     ) -> None:
         self.cfg = cfg
         self.source, self.vision, self.gen, self.output = source, vision, generator, output
@@ -132,6 +134,11 @@ class BoothApp:
         self.gen_healthy = True
         self.pending_keys: list[str] = []
         self.last_capture: np.ndarray | None = None
+        self._capture_pending = False
+        show_ui = (not cfg.headless) if ui is None else ui
+        self.ui = UIOverlay(cw, ch, cfg.ui.language, cfg.ui.font, cfg.ui.hints) if show_ui else None
+        self.hud_on = bool(cfg.hud)
+        self._last_record: dict[str, Any] | None = None
         self.last_frame: np.ndarray | None = None
         self.quit = False
         self.frames = 0
@@ -163,8 +170,9 @@ class BoothApp:
             elif a is Action.RESET_TEMPORAL:
                 self.stabilizer.reset()
             elif a is Action.CAPTURE_PHOTO:
-                # the composed output without UI; stored only via the photo module (T-60)
-                self.last_capture = None if self.last_frame is None else self.last_frame.copy()
+                # taken from this frame's composed output (no UI) once it exists;
+                # stored only via the photo module (T-60)
+                self._capture_pending = True
             done.append(a.value)
         return done
 
@@ -246,12 +254,28 @@ class BoothApp:
             frame = self.idle_frame()
             stages["composite"] = round((self.clock() - tc) * 1000, 3)
         self.last_frame = frame
+        if self._capture_pending:
+            self.last_capture = frame.copy()
+            self._capture_pending = False
 
+        shown = frame
+        if self.ui is not None:
+            tu = self.clock()
+            view = UIView(
+                state=self.state.state.value,
+                theme_name=self.theme.name if self.theme else "",
+                remaining_s=self.state.remaining_s(ts),
+                retention_hours=self.cfg.photo.retention_hours,
+            )
+            shown = self.ui.render(frame, view, self._last_record if self.hud_on else None)
+            stages["ui"] = round((self.clock() - tu) * 1000, 3)
         to = self.clock()
-        keys = self.output.write(frame, ts)
+        keys = self.output.write(shown, ts)
         stages["output"] = round((self.clock() - to) * 1000, 3)
         if "quit" in keys:
             self.quit = True
+        if "hud" in keys:
+            self.hud_on = not self.hud_on
         self.pending_keys = [k for k in keys if k in ("photo", "yes", "no", "next", "prev")]
         stages["total"] = round((self.clock() - t0) * 1000 + t_vision_ms, 3)
 
@@ -275,6 +299,7 @@ class BoothApp:
             rec["actions"] = actions
         if self._log is not None:
             self._log.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        self._last_record = rec
         return rec
 
     def _probe_generator(self) -> None:

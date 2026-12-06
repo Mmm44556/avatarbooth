@@ -141,7 +141,7 @@
 - 做什麼：`avb --source video.mp4 --generator passthrough --output file:out.mp4 --headless --sync`。
 - 驗收：合成與真人 fixture（若有）都能跑完，輸出幀數一致，每幀 JSON log 含各階段耗時；Mac 上 Passthrough 模式 ≥ 30 fps（`make bench`）。
 
-### [ ] T-53 UI 疊加層與 HUD
+### [x] T-53 UI 疊加層與 HUD
 - deps：T-52
 - 做什麼：待機畫面、主題名稱、手勢提示、倒數、HUD。
 - 驗收：UI 只出現在螢幕輸出、不出現在拍照擷取圖（像素測試）；HUD 數字與 log 一致。

@@ -113,6 +113,13 @@ class StateConfig:
 
 
 @dataclass
+class UIConfig:
+    language: str = "zh-TW"  # "zh-TW" | "en"; falls back to "en" without a CJK font
+    font: str = ""  # TTF/OTF/TTC path; empty = search assets/fonts and system CJK fonts
+    hints: bool = True  # gesture hints in LIVE
+
+
+@dataclass
 class PhotoConfig:
     directory: str = "photos"
     retention_hours: float = 24.0
@@ -147,6 +154,7 @@ class AppConfig:
     display: OutputConfig = field(default_factory=OutputConfig)
     state: StateConfig = field(default_factory=StateConfig)
     photo: PhotoConfig = field(default_factory=PhotoConfig)
+    ui: UIConfig = field(default_factory=UIConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
     def content_size(self) -> tuple[int, int]:

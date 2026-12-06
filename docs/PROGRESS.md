@@ -41,6 +41,29 @@
 
 ---
 
+## 2026-12-06  T-53 UI 疊加層與 HUD  [x]
+- 做了什麼：
+  - `booth/ui.py` 的 `UIOverlay`：依狀態顯示 UI。
+    - IDLE：標題與提示。
+    - LIVE：主題名稱與手勢提示（`ui.hints`）。
+    - CONSENT：用途、保存時數、剩餘秒數。
+    - COUNTDOWN：大數字。
+    - CAPTURE：閃光。
+    - SHARE：「拍好了」。
+    - MAINTENANCE：「準備中」。
+  - 文字圖層依內容快取，每幀只混合有內容的列（1080×1920 不到 5 ms）。
+  - 中文用 Pillow 搭配 CJK 字型：`ui.font`，否則依序找 `assets/fonts/`、系統字型（macOS STHeiti / PingFang、Linux Noto CJK、Windows 微軟正黑體）。不隨專案附字型；找不到字型就自動改顯示英文，不會出現方框亂碼。
+  - HUD：操作人員用 H 鍵切換。內容來自上一幀的 log 紀錄，所以數字和 JSON log 完全相同（當前幀寫出前耗時還不完整）；閃光幀也會畫。
+  - 整合進 `BoothApp`：UI 只畫在送往螢幕輸出的複本上。`last_frame` 和拍照擷取（改成在當幀合成完成後擷取）都不含 UI。headless 預設不畫 UI。
+  - 新增 config `[ui]`：language（zh-TW / en）、font、hints；Pillow 改列為直接依賴（MIT-CMU，已在允許清單）。
+- 測試：
+  - 同一段流程分別開、關 UI 跑兩次：擷取圖和沒有 UI 的那一幀逐位元相同；螢幕在那一幀是閃光；有 UI 的狀態，螢幕畫面都和原圖不同。
+  - HUD 每一幀的文字 = `hud_lines(上一幀 log)`，第 0 幀沒有 HUD。
+  - H 鍵切換；各狀態文字（保存時數、倒數 3 / 2 / 1）；圖層快取與速度；字型與語言退回。
+  - `make check` 302 passed、9 skipped。
+- 量測：中文 UI 已實際算繪 1080×1920 並目視確認可讀。
+- 下一輪注意事項：T-54 是 [HUMAN]，跳過；下一個是 M6 拍照（T-60）。
+
 ## 2026-12-06  T-52 Headless 端到端  [x]
 - 做了什麼：
   - `booth/app.py` 的 `BoothApp`：source → vision → 狀態機 → conditioning → 生成 → 時間穩定 → 合成 → 輸出，每幀寫一行 JSON log。

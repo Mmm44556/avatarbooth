@@ -26,6 +26,8 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "opencv-contrib-python" },
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pyzmq" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
@@ -47,6 +49,7 @@ requires-dist = [
     { name = "mediapipe", specifier = ">=0.10.20" },
     { name = "numpy", specifier = ">=1.26,<3" },
     { name = "opencv-contrib-python", specifier = ">=4.9" },
+    { name = "pillow", specifier = ">=10" },
     { name = "pyzmq", specifier = ">=26" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
     { name = "torch", marker = "extra == 'cuda'", specifier = ">=2.1" },
