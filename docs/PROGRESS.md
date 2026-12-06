@@ -21,7 +21,7 @@
 ## 待人工決定
 - T-22 裁切框抖動的驗收是用「相鄰幀位移標準差」計算，這會把真實的鏡頭移動也算進去。approach 情境在 bbox 雜訊 σ=3 px 時降幅 66%（雜訊已經完全去除，剩下是跟隨走近的人的必要運動；σ≥5 px 時 ≥ 70%）。其他 3 個情境都 ≥ 78%。如果要求每個情境在 σ=3 px 都 ≥ 70%，代價是裁切框延遲更大（走近的人可能被切到）。建議維持現狀，或把指標改成「相對於無雜訊路徑的抖動」。
 - OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；請在 T-71 合規清單一併確認。
-- D-06 基底模型與 LoRA（T-30 完成比較表後）
+- **D-06 基底模型與 LoRA**：比較表已完成（見 DECISIONS D-06）。請回答兩個前提問題（公司年營收是否超過 US$1M？能否接受 OpenRAIL 的使用限制並寫進使用條款？），再核准主線方案；建議用 SD1.5 + LCM-LoRA + ControlNet v1.1 + TAESD。授權解讀請法務確認。
 - D-09 拍照分享方式
 
 ## 待人工確認（[HUMAN]）
@@ -31,6 +31,19 @@
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 
 ---
+
+## 2026-12-06  T-30 [HUMAN] 基底模型選定（比較表）  [~]
+- 做了什麼：D-06 草案比較表寫進 `docs/DECISIONS.md`。涵蓋 3 個 StreamDiffusion repo、13 組基底 / 加速模型、11 組 ControlNet / 前處理 / depth / VAE，以及明確不可用清單、主題 LoRA 規則、建議方案。每一項都列來源連結、授權名稱、能否商用、營收門檻或條件。
+- 資料來源：Hugging Face API 的 `cardData.license`、各 repo 的 LICENSE.md / README（2026-12-06 讀取），GitHub API（repo 授權、最後更新時間）。
+- 重要發現：
+  - **StreamDiffusion 範例的預設模型 `KBlueLeaf/kohaku-v2.1` 是 CC-BY-NC-ND-4.0（非商用）**，T-31 不得沿用。
+  - SD-Turbo / SDXL-Turbo 的 LICENSE.md 目前是 Stability AI Community License（2024-07-05）：年營收 < US$1M 可以商用，但要註冊並標示 "Powered by Stability AI"。SDXL-Turbo 的 HF 標籤還寫著 `sai-nc-community`，標籤和授權檔不一致。
+  - SD2.1 的 ControlNet（thibaud）授權寫「依前處理器授權」；thibaud 的 SDXL openpose ControlNet 寫「依 OpenPose 授權」，CMU OpenPose 是非商用 → 不可用。
+  - Depth Anything V2 只有 Small 是 Apache-2.0，Base / Large 是 CC-BY-NC-4.0。Hyper-SD 模型卡沒有標授權。
+  - 原版 StreamDiffusion 2024-12 後就沒更新；livepeer 分支已封存；daydreamlive/StreamDiffusion（Apache-2.0）仍在維護。
+- 建議：v1 主線用 SD1.5 + LCM/TCD-LoRA + ControlNet v1.1 + TAESD（沒有營收門檻、全部可商用）；SDXL + xinsir ControlNet 當畫質比較組，等 T-34 實測。
+- 驗收：比較表完成，每一項都標明能否商用、有無營收門檻 ✅。`[HUMAN]` 核准結果寫入 D-06：**待人工**。
+- 下一輪注意事項：T-31 可以先用候選模型開發（PLAN 允許，但不得設為預設），不過 T-31 的實際驗收需要 CUDA。在 Mac 上，T-31 能做的是延遲 import 和介面骨架，`[CUDA]` 部分要標 `[~]`。
 
 ## 2026-12-06  T-22 Conditioning  [x]
 - 做了什麼：`booth/conditioning.py`

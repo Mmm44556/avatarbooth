@@ -18,11 +18,65 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 參考案例中出現真實球隊隊徽、球衣品牌與贊助商；本專案主題一律自創。若客戶提供授權素材，需另立決策並保存授權文件。
 
 ## D-06 基底模型（待人工核准）
-狀態：**未核准**。T-30 由 loop 整理候選比較表，人工核准後填入。
-注意事項（供比較表參考）：
-- SD-Turbo / SDXL-Turbo：Hugging Face 模型頁標示的授權與 Stability 官方「核心模型可依社群授權商用（年營收 < 100 萬美元免費）」的說法不一致，需人工向 Stability 或法務確認。
-- 任何基於非商用基底（例如 FLUX.1-dev）的模型或 LoRA 不得使用。
-- ControlNet、LoRA、放大模型、深度模型、NSFW 分類器各自需要授權紀錄。
+狀態：**未核准**。下面是 T-30 整理的草案（資料取自 2026-12-06 的 Hugging Face 模型卡 / LICENSE 檔、GitHub API）。人工核准前，任何生成權重都不得設為預設（check_licenses 會強制）。授權解讀不是法律意見，商用前請法務確認。
+
+### 前提問題（請人工回答，答案會決定選項）
+1. **公司（含關係企業）年營收是否超過 US$1M？** 超過的話，Stability AI Community License 的模型（SD-Turbo、SDXL-Turbo、SD3.5）要另外取得 Enterprise 授權。
+2. 能不能接受 OpenRAIL 系列授權的「使用限制」（Attachment A：禁止違法、傷害、未經同意的個資利用等）？以服務形式提供時，要把這些限制寫進使用條款或場地告知。
+
+### 生成管線
+| 項目 | 來源 | 授權 | 商用 | 營收門檻 / 條件 |
+|---|---|---|---|---|
+| StreamDiffusion（原版） | github.com/cumulo-autumn/StreamDiffusion | Apache-2.0 | ✅ | 無；但 2024-12 後沒有更新 |
+| StreamDiffusion（Daydream 分支） | github.com/daydreamlive/StreamDiffusion | Apache-2.0 | ✅ | 無；維護中（2026-03），T-31 優先評估。livepeer/StreamDiffusion 已封存 |
+| StreamDiffusionV2 | github.com/chenfengxu714/StreamDiffusionV2 | Apache-2.0 | ✅ | 無（T-35） |
+
+### 基底模型與加速
+| 候選 | 來源 | 授權 | 商用 | 營收門檻 / 條件 | 備註 |
+|---|---|---|---|---|---|
+| **SD 1.5** | huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5 | CreativeML OpenRAIL-M | ✅ | 無門檻；使用限制必須傳遞給下游 | RunwayML 原 repo 已下架，這是社群鏡像，授權不變。512² 原生，ControlNet 生態最完整 |
+| LCM-LoRA SD1.5 | huggingface.co/latent-consistency/lcm-lora-sdv1-5 | OpenRAIL++ | ✅ | 無門檻；使用限制 | 1–4 步 |
+| TCD-LoRA SD1.5 | huggingface.co/h1t/TCD-SD15-LoRA | MIT（標示） | ✅ | 無 | 1–4 步；套在 SD1.5 上仍受 OpenRAIL-M 約束 |
+| Dreamshaper 8（SD1.5 微調） | huggingface.co/Lykon/dreamshaper-8 | CreativeML OpenRAIL-M | ✅ | 同 SD1.5 | 第三方微調，訓練資料來源不明，品牌風險較高 |
+| **SDXL base 1.0** | huggingface.co/stabilityai/stable-diffusion-xl-base-1.0 | CreativeML OpenRAIL++-M | ✅ | 無門檻；使用限制 | 畫質較好，運算量約 SD1.5 的數倍 |
+| LCM-LoRA SDXL | huggingface.co/latent-consistency/lcm-lora-sdxl | OpenRAIL++ | ✅ | 無門檻 | |
+| SDXL-Lightning | huggingface.co/ByteDance/SDXL-Lightning | OpenRAIL++ | ✅ | 無門檻 | 1–8 步 |
+| SD-Turbo（SD2.1） | huggingface.co/stabilityai/sd-turbo | Stability AI Community License（2024-07-05） | ⚠️ 有條件 | 年營收 < US$1M；商用要到 stability.ai/community-license 註冊；要附授權與 Notice，並標示 "Powered by Stability AI" | HF 標籤和模型卡文字不一致（D-06 原注意事項），以 LICENSE.md 為準；SD2.1 的 ControlNet 授權不明（見下） |
+| SDXL-Turbo | huggingface.co/stabilityai/sdxl-turbo | 同上（LICENSE.md 是 Community License；HF 標籤仍寫 `sai-nc-community`） | ⚠️ 有條件 | 同上 | 原生 512²，1–4 步；可搭配 xinsir 的 SDXL ControlNet |
+| SSD-1B / Segmind-Vega / VegaRT | huggingface.co/segmind/* | Apache-2.0（標示） | ⚠️ | 由 SDXL 蒸餾而來，上游 OpenRAIL++ 的使用限制可能仍適用 | 比 SDXL 輕；ControlNet 相容性需實測 |
+| SDXS-512 | huggingface.co/IDKiro/sdxs-512-0.9 | OpenRAIL++ | ✅ | 使用限制 | 一步生成、非常快；ControlNet 要用專屬版本 |
+| SD 3.5 Medium / Large Turbo | huggingface.co/stabilityai/stable-diffusion-3.5-* | Stability AI Community License | ⚠️ | 同 SD-Turbo | 太重，不適合即時 |
+| FLUX.1-schnell | huggingface.co/black-forest-labs/FLUX.1-schnell | Apache-2.0 | ✅ | 無 | 12B，4090 上不可能即時，不考慮 |
+| Sana-Sprint 0.6B | huggingface.co/Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers | Apache-2.0（Gemma-2 文字編碼器另受 Gemma Terms of Use 約束） | ⚠️ | Gemma 禁止用途政策 | 不相容 StreamDiffusion，列為日後研究 |
+
+### ControlNet / 前處理 / 其他
+| 項目 | 來源 | 授權 | 商用 | 備註 |
+|---|---|---|---|---|
+| ControlNet v1.1 openpose / canny / depth（SD1.5） | huggingface.co/lllyasviel/control_v11p_sd15_openpose（及 canny、f1p_sd15_depth） | OpenRAIL | ✅ | 搭配 SD1.5 |
+| xinsir ControlNet openpose / canny（SDXL） | huggingface.co/xinsir/controlnet-openpose-sdxl-1.0、controlnet-canny-sdxl-1.0 | Apache-2.0 | ✅ | 搭配 SDXL / SDXL-Turbo |
+| diffusers ControlNet canny SDXL | huggingface.co/diffusers/controlnet-canny-sdxl-1.0 | OpenRAIL++ | ✅ | |
+| thibaud ControlNet openpose SDXL | huggingface.co/thibaud/controlnet-openpose-sdxl-1.0 | other：「refers to the OpenPose's one」 | ⛔ | CMU OpenPose 授權為非商用 |
+| thibaud ControlNet SD2.1（openpose、canny…） | huggingface.co/thibaud/controlnet-sd21-*-diffusers | other：「refers to the preprocessors' ones」 | ❓ | 授權指向前處理器；openpose 非商用。若選 SD-Turbo，需要法務確認，或改用 canny |
+| OpenPose / DWPose 前處理器 | — | 非商用 / 依賴 | ⛔ | 不使用：pose 圖由 MediaPipe（Apache-2.0）自己畫（T-22） |
+| Depth Anything V2 **Small** | huggingface.co/depth-anything/Depth-Anything-V2-Small-hf | Apache-2.0 | ✅ | depth ControlNet 用這個 |
+| Depth Anything V2 Base / Large | 同系列 | CC-BY-NC-4.0 | ⛔ | 非商用 |
+| DPT-Hybrid MiDaS | huggingface.co/Intel/dpt-hybrid-midas | Apache-2.0 | ✅ | depth 備選 |
+| TAESD / TAESDXL | huggingface.co/madebyollin/taesd、taesdxl | MIT | ✅ | StreamDiffusion 常用的小型 VAE，加速解碼 |
+| Wan2.1-T2V-1.3B | huggingface.co/Wan-AI/Wan2.1-T2V-1.3B | Apache-2.0 | ✅ | StreamDiffusionV2 用（T-35） |
+
+### 明確不可用
+- `KBlueLeaf/kohaku-v2.1`：**CC-BY-NC-ND-4.0**。這是 StreamDiffusion 範例的預設模型，T-31 不得沿用。
+- `jasperai/flash-sd`（CC-BY-NC-4.0）、FLUX.1-dev（非商用授權）、Hyper-SD（模型卡未標授權，不明即不用）、InsightFace 系列（D-04）。
+
+### 主題 LoRA
+- 一律自行訓練，訓練素材必須是自有或已取得授權的自創視覺（D-05）；在 SD1.5 / SDXL 上訓練的 LoRA 是衍生作品，沿用基底授權的使用限制。
+- 不使用 Civitai 等平台的第三方 LoRA，除非模型頁明確允許商用，並把授權存檔。
+
+### 建議（供人工決定）
+1. **v1 主線：SD 1.5 + LCM-LoRA（或 TCD-LoRA）+ ControlNet v1.1（openpose / canny）+ TAESD**，depth 用 Depth Anything V2 Small。理由：沒有營收門檻、ControlNet 全部可商用、最快、StreamDiffusion 支援最成熟。代價：畫質比 SDXL 低；OpenRAIL-M 的使用限制要寫進使用條款。
+2. **畫質比較組：SDXL（或 SDXL-Turbo）+ xinsir ControlNet**。T-34 在 4090 上量 fps，達標才考慮。SDXL-Turbo 只有在年營收 < US$1M 並完成註冊時可用。
+3. 不建議 SD-Turbo：SD2.1 的 pose ControlNet 授權不明。
+4. 核准後：把選定的權重加入 `models/manifest.toml`（url + sha256），標記 `approved = true`，並把 `CreativeML OpenRAIL-M`、`OpenRAIL`、`OpenRAIL++` 等加到 `tools/license_policy.toml` 的 `allow_models`。
 
 ## D-07 預設合成模式 person_on_plate
 只取生成結果中的人像合成到固定背景，背景不閃爍、品質可控；`full_frame` 保留為主題選項。
@@ -88,7 +142,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | StreamDiffusionV2 | 實驗 | Apache-2.0（HF 模型卡標示） | T-35 確認 |
 | torch, diffusers, transformers | 生成 | BSD / Apache-2.0 | T-31 確認 |
 | TensorRT | 加速 | NVIDIA 授權條款 | T-32 確認可隨產品部署 |
-| 基底模型 / LoRA / ControlNet | 生成 | 見 D-06 | ❌ 待核准 |
+| 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |
 | Spout / Syphon / NDI 套件 | 輸出到 TouchDesigner | 各自條款（NDI SDK 有專屬授權） | T-51 確認 |
 | NSFW 分類器 | 內容安全 | 待選 | T-70 確認 |
 | pytest, ruff, hatchling, tomli | 開發 / 建置 / 3.10 讀 TOML | MIT | ✅ |

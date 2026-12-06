@@ -69,7 +69,7 @@
 
 ## M3 StreamDiffusion 後端（需要 CUDA）
 
-### [ ] T-30 [HUMAN] 基底模型選定
+### [~] T-30 [HUMAN] 基底模型選定
 - deps：T-02
 - 做什麼：loop 整理候選基底模型、LCM/Turbo 加速方式、ControlNet、主題 LoRA 的授權比較表（來源連結、授權名稱、商用條件、營收門檻），寫進 `DECISIONS.md` D-06 草案。人工核准後才能設為預設。
 - 驗收：比較表完成並標明每項是否可商用、有無營收門檻；`[HUMAN]` 核准結果寫入 D-06。
