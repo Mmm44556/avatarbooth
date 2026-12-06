@@ -29,8 +29,23 @@
 
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
+- T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
 
 ---
+
+## 2026-12-06  T-31 StreamDiffusion img2img 後端  [~]
+- 做了什麼：
+  - `gen/streamdiffusion_backend.py`：`StreamDiffusionGenerator`，包裝 Daydream 分支的 `StreamDiffusionWrapper`。API 是 clone 原始碼後照 `wrapper.py` 讀出來的，沒有執行：建構參數、`prepare`、`update_stream_params`、`img2img`、`output_type="np"`。
+  - `strength_to_t_index()`：把 strength 換成 t_index_list，和上游範例一致（0.36 / 2 步 → [32, 45]）。strength 很低又要很多步時，自動往前挪到放得下，不會報錯。
+  - 換主題：prompt / strength / seed / guidance 用 `update_stream_params` 熱更新；LoRA 改變時重建（背景重建再交換是 T-33）。
+  - 固定 seed、可設定步數；IP-Adapter 永遠關閉（FaceID 依賴 InsightFace，D-04）；safety checker 關閉，改由 T-70 處理。
+  - 延遲 import：`torch` / `streamdiffusion` 只在建構時載入；沒有 CUDA 或沒有安裝時，丟出清楚的 `GenerationError`。
+  - factory 的 `streamdiffusion` 使用 `gen.base_model` / `lcm_lora` / `vae_model`，三者預設都是空字串：D-06 核准前不設預設模型，空值時明確報錯。
+  - `docs/CUDA_SETUP.md`：生成主機安裝步驟（鎖 commit `4c90d9e`）。
+- 測試（Mac）：import 不會載入 torch；t_index 對應的實例與性質（遞增、不重複、在範圍內）；用 FakeWrapper（照分支的方法簽名）驗證傳入參數（不開 ipadapter / controlnet、LoRA 字典、負面提示詞）、輸出 float → uint8 與縮放、熱更新和重建的分界、錯誤轉成 GenerationError 並讓 health 回 ok:false。`make check` 180 passed、2 skipped。
+- 待 CUDA：`test_cuda_img2img_reasonable_and_reproducible`（512² 輸出不是全黑、不是雜訊；同 seed 結果相同，fp16 容差 3）。預設用候選模型 SD1.5 跑（開發測試用途，可用 `AVB_CUDA_TEST_MODEL` 覆寫）。
+- 發現：Daydream 分支的範例設定裡有 IP-Adapter-FaceID（insightface_model_name）的註解區塊，以及非商用的 kohaku-v2.1。已在 CUDA_SETUP.md 註明禁止使用。
+- 下一輪注意事項：T-32 / T-33 / T-34 / T-35 的驗收全部是 `[CUDA]`。Mac 上能做的是程式骨架加上 fake 測試，價值有限，而且 API 可能和實機不同。依 LOOP 規則還是依序做，但標 `[~]`，並集中列入「待 CUDA 量測」。
 
 ## 2026-12-06  T-30 [HUMAN] 基底模型選定（比較表）  [~]
 - 做了什麼：D-06 草案比較表寫進 `docs/DECISIONS.md`。涵蓋 3 個 StreamDiffusion repo、13 組基底 / 加速模型、11 組 ControlNet / 前處理 / depth / VAE，以及明確不可用清單、主題 LoRA 規則、建議方案。每一項都列來源連結、授權名稱、能否商用、營收門檻或條件。

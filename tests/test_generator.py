@@ -110,8 +110,8 @@ def test_invalid_input_and_params() -> None:
 def test_factory() -> None:
     g = create_generator("passthrough", GenConfig(passthrough_delay_ms=12.0))
     assert isinstance(g, PassthroughGenerator) and g.delay_ms == 12.0
-    with pytest.raises(NotImplementedError, match="T-31"):
-        create_generator("streamdiffusion")
+    with pytest.raises(ValueError, match="GenConfig"):
+        create_generator("streamdiffusion")  # needs gen.base_model (T-31)
     with pytest.raises(ValueError):
         create_generator("magic")
 

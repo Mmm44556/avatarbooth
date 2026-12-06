@@ -75,6 +75,11 @@ class GenConfig:
     jpeg_quality: int = 90
     timeout_ms: int = 500  # no reply in time -> generator reported unavailable
     passthrough_delay_ms: float = 0.0
+    # StreamDiffusion (CUDA). Empty until a base model is approved (D-06); may be an
+    # HF repo id or local path during development, never a default before approval.
+    base_model: str = ""
+    lcm_lora: str = ""
+    vae_model: str = ""
 
 
 @dataclass

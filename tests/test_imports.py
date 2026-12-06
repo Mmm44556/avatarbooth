@@ -18,6 +18,8 @@ MODULES = (
     "avb.gen.base",
     "avb.gen.passthrough",
     "avb.gen.factory",
+    "avb.gen.streamdiffusion_backend",
+    "avb.gen.remote",
     "avb.core.vision",
 )
 

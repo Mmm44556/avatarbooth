@@ -129,6 +129,11 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 控制圖一律是生成解析度的 (h, w, 3) uint8 RGB（ControlNet 輸入格式）。pose 的時間平滑做在 landmark 上，不做在圖上，避免殘影。
 - coasting 的人（`missed_frames > 0`）仍算進裁切範圍，但不畫進 pose 圖。
 
+## D-18 StreamDiffusion 版本與安裝（T-31）
+- 使用 Daydream 維護的分支 `daydreamlive/StreamDiffusion`（Apache-2.0），鎖 commit `4c90d9e`。原版 2024-12 後沒有更新；livepeer 分支已封存。
+- 不放進 `uv.lock`：`setup.py` 要求先裝好 CUDA 版 torch，又依賴 git 上的 diffusers 分支，會讓 Mac 上的 lock 失敗。生成主機依 `docs/CUDA_SETUP.md` 另外安裝。
+- 自己產生控制圖（T-22），不使用分支內建的前處理器（其中 openpose / FaceID 等有授權疑慮）。
+
 ---
 
 ## 授權表
@@ -141,7 +146,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | MediaPipe 模型權重（pose / segmenter / face） | 姿態、分割、臉部 landmark | Apache-2.0（HF 模型卡，見 D-12） | ✅ |
 | mediapipe（Python 套件，1.3.0） | 推論 | Apache-2.0 | ✅（間接依賴 matplotlib、Pillow〔MIT-CMU〕、sounddevice 等皆寬鬆授權） |
 | pyzmq 27.3.0 | 生成伺服器通訊 | BSD-3-Clause（內含 libzmq 4.3.5，MPL-2.0，未修改） | ✅ |
-| StreamDiffusion | 即時生成管線 | Apache-2.0 | ✅（使用分支時需另確認） |
+| StreamDiffusion（daydreamlive 分支 @4c90d9e） | 即時生成管線 | Apache-2.0 | ✅（D-18） |
 | StreamDiffusionV2 | 實驗 | Apache-2.0（HF 模型卡標示） | T-35 確認 |
 | torch, diffusers, transformers | 生成 | BSD / Apache-2.0 | T-31 確認 |
 | TensorRT | 加速 | NVIDIA 授權條款 | T-32 確認可隨產品部署 |

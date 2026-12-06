@@ -18,7 +18,19 @@ def create_generator(spec: str, gen_cfg: Any = None) -> Generator:
         delay = float(getattr(gen_cfg, "passthrough_delay_ms", 0.0)) if gen_cfg else 0.0
         return PassthroughGenerator(delay_ms=delay)
     if spec == "streamdiffusion":
-        raise NotImplementedError("streamdiffusion backend arrives in T-31 (needs CUDA)")
+        from avb.gen.streamdiffusion_backend import SDBackendConfig, StreamDiffusionGenerator
+
+        if gen_cfg is None:
+            raise ValueError("streamdiffusion needs a GenConfig (gen.base_model etc.)")
+        return StreamDiffusionGenerator(
+            SDBackendConfig(
+                model_id=gen_cfg.base_model,
+                width=gen_cfg.width,
+                height=gen_cfg.height,
+                lcm_lora=gen_cfg.lcm_lora or None,
+                vae_id=gen_cfg.vae_model or None,
+            )
+        )
     if spec.startswith("remote://"):
         from avb.gen.remote import RemoteGenerator
 
