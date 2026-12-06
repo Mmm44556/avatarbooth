@@ -20,7 +20,7 @@
 
 ## 待人工決定
 - T-22 裁切框抖動的驗收是用「相鄰幀位移標準差」計算，這會把真實的鏡頭移動也算進去。approach 情境在 bbox 雜訊 σ=3 px 時降幅 66%（雜訊已經完全去除，剩下是跟隨走近的人的必要運動；σ≥5 px 時 ≥ 70%）。其他 3 個情境都 ≥ 78%。如果要求每個情境在 σ=3 px 都 ≥ 70%，代價是裁切框延遲更大（走近的人可能被切到）。建議維持現狀，或把指標改成「相對於無雜訊路徑的抖動」。
-- OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；請在 T-71 合規清單一併確認。
+- OpenCV wheel 內含 FFmpeg（LGPL-2.1，動態函式庫）。一般可以商用，但散布產品時要附 LGPL 聲明與取得原始碼的方式；已列入 `docs/COMPLIANCE.md` 第 5 節，請法務確認。
 - **D-06 基底模型與 LoRA**：比較表已完成（見 DECISIONS D-06）。前提問題已回答（營收 < US$1M；接受 OpenRAIL 使用限制），剩下核准主線方案；建議用 SD1.5 + LCM-LoRA + ControlNet v1.1 + TAESD。授權解讀請法務確認。
 - D-09 拍照分享方式
 - **StreamDiffusionV2（T-35.b）**：程式與權重都標 Apache-2.0，但核心的 Causal DiT 衍生自 CausVid（CC-BY-NC-SA 4.0，非商用），無法確認是否有沿用其程式碼。請法務判斷可否商用；可以的話 T-35.b 才繼續（D-22）。
@@ -42,6 +42,26 @@
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-71 合規檢查清單  [x]
+- 做了什麼：
+  - 新增 `docs/COMPLIANCE.md`，章節依序為：
+    1. 影像處理與保存期限總表
+    2. 現場告示範本與畫面同意文字（中英）
+    3. 每個主題的品牌與肖像人工檢查清單
+    4. 內容安全
+    5. 第三方授權重點（FFmpeg LGPL、TensorRT、NDI、D-06、V2）
+    6. 模型授權清單（自動產生）
+    7. 上線前檢查表
+  - `tools/check_licenses.py` 新增：
+    - `--models-md`：印出模型授權表。
+    - `--embed`：把表寫進文件的標記區塊。
+    - 一般執行時會檢查文件中的表與 manifest 是否一致。
+  - 修正過期的 `config.example.toml`：原本主題寫 "default"（不存在），生成尺寸 512×512 會被比例檢查擋下；並加上 `[photo]`、`[safety]` 範例。這項修正和 T-70 一起 commit。
+- 驗收：
+  - `tests/test_compliance.py` 涵蓋：表格列出每個 manifest 項目，含授權、檔案、核准狀態；`|` 有跳脫；embed 可重複執行；manifest 變更後未重新產生會讓檢查失敗；CLI 能寫入文件。
+  - 真實文件已同步、必要章節齊全，同意文字與 `ui.py` 中英文一致。
+- 下一輪注意事項：修改 manifest 後要執行 `uv run python tools/check_licenses.py --embed`；修改畫面文字時同步更新 COMPLIANCE 2.2。
 
 ## 2026-12-06  T-70 內容安全  [x]
 - 做了什麼：

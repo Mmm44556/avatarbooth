@@ -202,6 +202,10 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
   - 即時模式：背景執行緒檢查最新一幀。M4 CPU 上一次檢查 73 ms，同步檢查會讓 fps 減半；代價是一張未檢查的幀最多可能顯示一次檢查的時間（約 2–3 幀）。NVIDIA 主機安裝 onnxruntime-gpu 後應該能做到每幀同步檢查（待 CUDA 量測）。CoreML 在這張圖上反而比較慢（292 ms），所以不使用。
 - log 只記數字（`safety`、`safety_score`、`stages_ms.safety`），不存任何影像。
 
+## D-28 合規文件（T-71）
+- `docs/COMPLIANCE.md` 是給營運者、場地方和法務看的文件。第 6 節的模型授權表由 `tools/check_licenses.py --embed` 從 manifest 產生；`make check` 會比對，manifest 改了而文件沒有重新產生就失敗，避免文件過期。
+- 畫面同意文字以 `ui.py` 的 `STRINGS` 為準；測試會確認文件中的範本和程式文字一致（保存期限依預設值帶入）。
+
 ---
 
 ## 授權表
