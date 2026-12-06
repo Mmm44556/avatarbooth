@@ -30,8 +30,21 @@
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
 - T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
+- T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-32 TensorRT、暖機、相似度過濾  [~]
+- 做了什麼：
+  - `gen/similarity.py`：`SimilarityFilteredGenerator`，可以包住任何 Generator。輸入圖與 pose 控制圖都幾乎沒變時，不生成，直接回傳上一張（`skipped=True`）。連續略過 `max_skip` 幀後強制生成一張；換主題後重新開始。health 回報 skip_ratio。
+  - 差異量測：64×64 灰階縮圖切成 8×8 區塊，取區塊平均差異的最大值。第一版用整張平均，結果 crossing 情境走動中的人被背景稀釋，有 67% 的幀被略過，所以改成區塊最大值。
+  - config `gen.acceleration`（xformers / tensorrt / none）、`gen.similarity_filter`、`similarity_threshold`（1.0 灰階）、`similarity_max_skip`（10）。`avb-server --trt` 等於 acceleration=tensorrt。
+  - TensorRT 引擎快取目錄依模型與解析度分開：`models/trt/<模型>_<寬>x<高>`（`engine_dir()`），由 Daydream 分支的 build-if-missing 機制在第一次啟動時建置。
+  - factory：本機後端（passthrough / streamdiffusion）預設包上過濾器；remote 不包，由伺服器端過濾，避免兩邊重複判斷。
+  - 暖機沿用 T-31 的 `warmup()`（`warmup_frames=10`）。
+- 測試（Mac）：靜止場景加感測器雜訊（σ=2.5）略過 > 50%；crossing 情境走動段略過 < 10%；max_skip 的節奏、略過時回傳上一張圖；pose 改變會阻止略過；換主題強制生成；結果可重現；engine_dir 命名；factory 包裝規則。`make check` 188 passed、4 skipped。
+- 待 CUDA：引擎快取（第二次啟動檔案時間不變、啟動時間少於一半）、暖機後第一幀 < 3 倍平均、真實後端在靜止場景的略過比例。
+- 下一輪注意事項：門檻 1.0 是在合成影像上調的，真相機的雜訊與自動曝光閃動要在 T-14 錄影上再確認。
 
 ## 2026-12-06  T-31 StreamDiffusion img2img 後端  [~]
 - 做了什麼：

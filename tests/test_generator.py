@@ -109,7 +109,10 @@ def test_invalid_input_and_params() -> None:
 
 def test_factory() -> None:
     g = create_generator("passthrough", GenConfig(passthrough_delay_ms=12.0))
-    assert isinstance(g, PassthroughGenerator) and g.delay_ms == 12.0
+    inner = getattr(g, "inner", g)  # wrapped in the similarity filter by default (T-32)
+    assert isinstance(inner, PassthroughGenerator) and inner.delay_ms == 12.0
+    raw = create_generator("passthrough", GenConfig(similarity_filter=False))
+    assert isinstance(raw, PassthroughGenerator)
     with pytest.raises(ValueError, match="GenConfig"):
         create_generator("streamdiffusion")  # needs gen.base_model (T-31)
     with pytest.raises(ValueError):

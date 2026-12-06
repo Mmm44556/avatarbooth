@@ -8,6 +8,22 @@ from avb.gen.base import Generator
 
 
 def create_generator(spec: str, gen_cfg: Any = None) -> Generator:
+    """Backend for ``spec``, wrapped in the similarity filter when ``gen.similarity_filter``.
+
+    The filter runs where the generator runs (inside avb-server for remote setups), so the
+    booth never wraps a ``remote://`` generator a second time.
+    """
+    gen = _create_backend(spec, gen_cfg)
+    if gen_cfg is not None and gen_cfg.similarity_filter and not spec.startswith("remote://"):
+        from avb.gen.similarity import SimilarityFilteredGenerator
+
+        return SimilarityFilteredGenerator(
+            gen, gen_cfg.similarity_threshold, gen_cfg.similarity_max_skip
+        )
+    return gen
+
+
+def _create_backend(spec: str, gen_cfg: Any = None) -> Generator:
     """``passthrough`` | ``streamdiffusion`` | ``remote://host:port``.
 
     Backends other than passthrough are imported lazily (CUDA libs never at import time).
@@ -29,6 +45,8 @@ def create_generator(spec: str, gen_cfg: Any = None) -> Generator:
                 height=gen_cfg.height,
                 lcm_lora=gen_cfg.lcm_lora or None,
                 vae_id=gen_cfg.vae_model or None,
+                acceleration=gen_cfg.acceleration,
+                engine_dir=engine_dir(gen_cfg),
             )
         )
     if spec.startswith("remote://"):
@@ -44,3 +62,11 @@ def create_generator(spec: str, gen_cfg: Any = None) -> Generator:
             jpeg_quality=gen_cfg.jpeg_quality,
         )
     raise ValueError(f"unknown generator {spec!r} (passthrough | streamdiffusion | remote://...)")
+
+
+def engine_dir(gen_cfg: Any, root: str = "models/trt") -> str:
+    """TensorRT engines are cached per model and resolution, so restarts never rebuild."""
+    import re
+
+    tag = re.sub(r"[^A-Za-z0-9._-]+", "_", gen_cfg.base_model).strip("_") or "model"
+    return f"{root}/{tag}_{gen_cfg.width}x{gen_cfg.height}"

@@ -134,6 +134,16 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - 不放進 `uv.lock`：`setup.py` 要求先裝好 CUDA 版 torch，又依賴 git 上的 diffusers 分支，會讓 Mac 上的 lock 失敗。生成主機依 `docs/CUDA_SETUP.md` 另外安裝。
 - 自己產生控制圖（T-22），不使用分支內建的前處理器（其中 openpose / FaceID 等有授權疑慮）。
 
+## D-19 相似度過濾自己做，不用 StreamDiffusion 內建的（T-32）
+- 上游的 `SimilarImageFilter` 用沒有設 seed 的 `random.uniform` 決定要不要略過，結果無法重現，也不會回報哪一幀被略過。因此後端一律 `enable_similar_image_filter=False`，改用 `gen/similarity.py` 的決定性過濾器，任何 Generator 都適用（Passthrough 也一樣，Mac 上可以測）。
+- 判斷依據同時包含輸入圖與 pose 控制圖：人只動手臂時 pose 圖會變，就算整體畫面差不多也不會略過。
+- 遠端模式只在伺服器端過濾。
+
+## D-20 TensorRT 授權（T-32）
+- TensorRT 是 NVIDIA 專屬授權（NVIDIA Software License Agreement / TensorRT SLA），不是開源授權，所以不進 `uv.lock`，生成主機依 `docs/CUDA_SETUP.md` 另外安裝。
+- 解讀：在公司自有、自行營運的生成主機上安裝與使用，屬於「使用」，不是「散布」。若將來把整機或軟體賣給客戶（散布 TensorRT runtime），要另外確認 SLA 的散布條款。**這是工程端的解讀，不是法律意見；請法務確認。**
+- TensorRT 是選配：`gen.acceleration` 預設 `xformers`，不裝 TensorRT 也能跑（較慢）。
+
 ---
 
 ## 授權表
@@ -149,7 +159,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | StreamDiffusion（daydreamlive 分支 @4c90d9e） | 即時生成管線 | Apache-2.0 | ✅（D-18） |
 | StreamDiffusionV2 | 實驗 | Apache-2.0（HF 模型卡標示） | T-35 確認 |
 | torch, diffusers, transformers | 生成 | BSD / Apache-2.0 | T-31 確認 |
-| TensorRT | 加速 | NVIDIA 授權條款 | T-32 確認可隨產品部署 |
+| TensorRT | 加速 | NVIDIA 專屬授權（SLA） | ⚠️ 自營主機使用可；販售整機前請法務確認散布條款（D-20） |
 | 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |
 | Spout / Syphon / NDI 套件 | 輸出到 TouchDesigner | 各自條款（NDI SDK 有專屬授權） | T-51 確認 |
 | NSFW 分類器 | 內容安全 | 待選 | T-70 確認 |

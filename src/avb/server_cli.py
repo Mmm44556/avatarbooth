@@ -48,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.delay_ms is not None:
         cfg.gen.passthrough_delay_ms = args.delay_ms
+    if cfg.server.trt:
+        cfg.gen.acceleration = "tensorrt"
     return serve(cfg)
 
 
