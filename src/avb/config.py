@@ -108,6 +108,7 @@ class StateConfig:
     consent_timeout_s: float = 8.0
     countdown_s: float = 3.0
     share_display_s: float = 10.0
+    maintenance_recover_s: float = 1.0  # generator healthy this long -> leave MAINTENANCE
     auto_rotate_themes: bool = False
 
 

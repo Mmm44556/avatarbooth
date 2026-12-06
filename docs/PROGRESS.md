@@ -39,6 +39,26 @@
 
 ---
 
+## 2026-12-06  T-50 狀態機  [x]
+- 做了什麼：
+  - `booth/state.py` 的 `BoothStateMachine`，純邏輯，時間來自幀時間戳（headless 用影片 PTS）。
+  - 輸入：VisionResult（人與手勢）、生成器是否健康、按鍵（photo / yes / no / next / prev）。
+  - 輸出：`Transition` 紀錄，以及 `Action`：換主題、拍照擷取、重置時間穩定、重啟生成器。
+  - 手勢的意義依狀態而定：
+    - LIVE：比框（TakePhoto）= 拍照；舉左手 = 上一個主題，舉右手 = 下一個主題。
+    - CONSENT：舉手 = 同意。**沒有「拒絕手勢」**：不明確的動作絕不能算成同意，拒絕只能用 no 鍵、離開或逾時。
+  - MAINTENANCE 要連續健康 `state.maintenance_recover_s`（新設定，預設 1 s）才回 IDLE，避免生成器時好時壞時來回跳。進入時只要求重啟一次。
+  - `auto_rotate_themes`：新訪客進入 LIVE 時發出 NEXT_THEME。
+- 測試：SPEC 4.13 的每一條轉移都有測試。
+  - 進入 0.5 s（中間斷掉會重新計時）；離開 2 s（有人回來會取消）。
+  - 用手勢或按鍵拍照；用手勢或按鍵同意；用按鍵拒絕；8 s 逾時（再比一次框不算同意）。
+  - 倒數 3 s → CAPTURE 一幀，只擷取一次 → SHARE 10 s → LIVE。
+  - 從 6 個狀態分別進入 MAINTENANCE，包含時好時壞的情況，以及恢復。
+  - 主題切換的手勢與按鍵；IDLE 時忽略手勢；自動輪播。
+  - 最後再驗證全部情境的轉移聯集涵蓋 SPEC 列出的每一條。
+  - `make check` 277 passed、8 skipped。
+- 下一輪注意事項：T-52 管線要依照 Action 呼叫 ThemeLibrary.next_id、Compositor.set_theme、TemporalStabilizer.reset，並在 CAPTURE 時擷取不含 UI 的合成圖（拍照存檔是 T-60）。
+
 ## 2026-12-06  T-43 放大  [x]
 - 做了什麼：
   - `booth/upscale.py` 的 `Upscaler(method, sharpen, sigma)`：先在原解析度做 unsharp mask，再用 cubic 放大。可選 linear / lanczos；縮小時自動用 INTER_AREA。可以直接當作 `Compositor(upscale=...)` 的放大函式。
