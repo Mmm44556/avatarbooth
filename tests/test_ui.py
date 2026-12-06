@@ -155,7 +155,7 @@ def test_texts_per_state_en() -> None:
         "2",
         "1",
     ]
-    assert texts(UIView("SHARE")) == ["Photo taken!"]
+    assert texts(UIView("SHARE")) == ["Photo taken!", "Shown only, not stored"]  # T-61
     assert "please wait" in texts(UIView("MAINTENANCE"))[0]
     assert UIOverlay(W, H, language="en", hints=False).texts(UIView("LIVE", "X")) == [
         o.texts(UIView("LIVE", "X"))[0]
