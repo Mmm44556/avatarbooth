@@ -34,6 +34,7 @@
 
 ## 待 CUDA 量測
 （loop 在 Mac 上完成、但需要 NVIDIA 驗證的項目列在這裡）
+- T-80：`uv run python tools/bench.py --stages pipeline --pipeline-generator streamdiffusion --gen-model <模型> --gen-controlnets <pose>,<canny>`（或 `remote://`），把印出的表格貼進 PROGRESS。檢查生成 ≥ 20 fps、延遲 p50 ≤ 150 ms、輸出 ≥ 30 fps；不符合時依報告列出的瓶頸拆出優化任務
 - T-70：安裝 `onnxruntime-gpu`（取代 onnxruntime）後，量 NSFW 分類器每次檢查的延遲。若 < 10 ms，即時模式可以改成每幀同步檢查（D-27）
 - T-31：先照 `docs/CUDA_SETUP.md` 安裝，再跑 `make test-cuda`（img2img 輸出合理、同 seed 可重現）
 - T-42：`tests/test_temporal.py::test_cuda_real_generation_flicker_reduced_40pct`（真實生成的 flicker 降低 ≥ 40%），結果寫入 PROGRESS
@@ -42,6 +43,30 @@
 - T-32：`avb-server --generator streamdiffusion --trt` 啟動兩次，看第二次沒有重建引擎（`models/trt/<模型>_<寬>x<高>/` 的檔案時間不變）；`tests/test_similarity.py` 的兩個 cuda 測試（暖機後第一幀 < 3 倍平均；靜止場景略過比例 > 50%）
 
 ---
+
+## 2026-12-06  T-80 全流程 benchmark  [~]
+- 做了什麼：
+  - `tools/bench.py` 新增 pipeline 階段（`make bench` 預設包含），寫出 `reports/bench_pipeline.json` 與表格：
+    - 600 幀，`LoopSource` 以 30 fps 送幀並放大到相機解析度。
+    - 即時模式，`force_live`，`null` 輸出。
+    - 報告內容：各階段 p50/p95、生成器本身耗時、端到端延遲、輸出與生成 fps、丟幀數、顯存峰值、SPEC 1 目標與瓶頸。
+    - 參數：`--pipeline-generator` 可選 passthrough、streamdiffusion、remote://；streamdiffusion 沿用 `--gen-*` 參數。
+  - `BoothApp` 每幀 log 新增 `latency_ms`（來源交出 → 該幀的生成結果輸出）。
+  - 新增 `NullOutput`（`--output null`）；`from_config` 可指定 source。
+- 量測數字（M4，Passthrough，相機 1920×1080@30 → 生成 512×896 → 輸出 1080×1920）：
+
+  | 階段 | p50 ms | p95 ms |
+  |---|---|---|
+  | vision（獨立執行緒） | 40.6 | 43.4 |
+  | conditioning | 1.3 | 2.0 |
+  | temporal | 6.6 | 8.5 |
+  | composite | 1.8 | 5.3 |
+  | 主執行緒合計（含 vision） | 51.2 | 56.8 |
+  | 端到端延遲 | 93.1 | 100.9 |
+
+  輸出 24.2 fps，**未達 30 fps**。瓶頸是 vision：1080p 輸入時 40 ms，T-52 用 640×360 量時是 26 ms。
+- 問題與處理：拆出優化任務 T-82（vision 在縮小的影像上推論）。
+- 下一輪注意事項：CUDA 數字要在 NVIDIA 主機上跑（見「待 CUDA 量測」）。
 
 ## 2026-12-06  T-71 合規檢查清單  [x]
 - 做了什麼：

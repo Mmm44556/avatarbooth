@@ -135,6 +135,26 @@ def screen_origin(index: int) -> tuple[int, int]:
     return (mons[index].x, mons[index].y)
 
 
+# ------------------------------------------------------------------------ null
+
+
+class NullOutput:
+    """Discards frames (after the display rotation, so the cost matches a real output).
+    For benchmarks and soak tests, where encoding a file would distort the numbers."""
+
+    def __init__(self, rotate_deg: int = 0) -> None:
+        self.rotate_deg = rotate_deg
+        self.frames = 0
+
+    def write(self, frame: np.ndarray, timestamp_ms: int) -> list[str]:
+        rotate(frame, self.rotate_deg)
+        self.frames += 1
+        return []
+
+    def close(self) -> None:
+        pass
+
+
 # ------------------------------------------------------------------------ file
 
 
@@ -307,11 +327,13 @@ class NdiOutput:
 
 
 def open_output(spec: str, display: Any = None, headless: bool = False) -> Output:
-    """``window`` | ``spout`` | ``syphon`` | ``ndi`` | ``file:<path>`` (SPEC 4.15)."""
+    """``window`` | ``spout`` | ``syphon`` | ``ndi`` | ``file:<path>`` (SPEC 4.15) | ``null``."""
     rot = int(getattr(display, "rotate", 0)) if display is not None else 0
     fps = float(getattr(display, "fps", 30)) if display is not None else 30.0
     if spec.startswith("file:"):
         return FileOutput(spec[len("file:") :], fps=fps, rotate_deg=rot)
+    if spec == "null":
+        return NullOutput(rotate_deg=rot)
     if spec == "window":
         if headless:
             raise OutputError("--headless cannot use the window output; use file:<path>")
@@ -323,4 +345,6 @@ def open_output(spec: str, display: Any = None, headless: bool = False) -> Outpu
         return SyphonOutput(rotate_deg=rot)
     if spec == "ndi":
         return NdiOutput(rotate_deg=rot)
-    raise ValueError(f"unknown output {spec!r} (window | spout | syphon | ndi | file:<path>)")
+    raise ValueError(
+        f"unknown output {spec!r} (window | spout | syphon | ndi | file:<path> | null)"
+    )

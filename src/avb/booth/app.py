@@ -146,6 +146,7 @@ class BoothApp:
         self.safety = safety  # None: passthrough (nothing generated) or explicitly disabled
         self._safety_info: dict[str, Any] = {}
         self._t_safety = 0.0
+        self._capture_t: dict[int, float] = {}
         self._consent = False  # set by CONSENT->COUNTDOWN, cleared after the capture
         self._next_purge = 0.0
         show_ui = (not cfg.headless) if ui is None else ui
@@ -247,9 +248,20 @@ class BoothApp:
         return out
 
     def process(
-        self, fid: int, ts: int, rgb: np.ndarray, vis: VisionResult, t_vision_ms: float
+        self,
+        fid: int,
+        ts: int,
+        rgb: np.ndarray,
+        vis: VisionResult,
+        t_vision_ms: float,
+        t_capture: float | None = None,
     ) -> dict[str, Any]:
+        """One frame. ``t_capture``: clock time the frame left the source (for latency)."""
         t0 = self.clock()
+        if t_capture is not None:
+            self._capture_t[fid] = t_capture
+            if len(self._capture_t) > 256:
+                self._capture_t.pop(next(iter(self._capture_t)))
         stages: dict[str, float] = {"vision": round(t_vision_ms, 3)}
         step = self.state.update(vis, self.gen_healthy, self.pending_keys)
         self.pending_keys = []
@@ -265,6 +277,7 @@ class BoothApp:
 
         info: dict[str, Any] = {}
         frame: np.ndarray | None = None
+        shown_src: int | None = None  # frame id whose camera image the output shows
         active = self.force_live or self.state.state in ACTIVE
         if self.state.state is State.MAINTENANCE and not self.force_live:
             frame = self._dark
@@ -288,6 +301,8 @@ class BoothApp:
             )
             if frame is None:
                 frame = self.last_frame if self.last_frame is not None else self.idle_frame()
+            else:
+                shown_src = info.get("gen_frame", fid)
         else:
             tc = self.clock()
             frame = self.idle_frame()
@@ -312,7 +327,12 @@ class BoothApp:
             stages["ui"] = round((self.clock() - tu) * 1000, 3)
         to = self.clock()
         keys = self.output.write(shown, ts)
-        stages["output"] = round((self.clock() - to) * 1000, 3)
+        t_out = self.clock()
+        stages["output"] = round((t_out - to) * 1000, 3)
+        latency = None
+        if shown_src is not None and shown_src in self._capture_t:
+            # camera frame leaves the source -> its generated version has been output
+            latency = round((t_out - self._capture_t[shown_src]) * 1000, 3)
         if "quit" in keys:
             self.quit = True
         if "hud" in keys:
@@ -332,6 +352,8 @@ class BoothApp:
             "stages_ms": stages,
             **info,
         }
+        if latency is not None:
+            rec["latency_ms"] = latency
         if step.transitions:
             rec["transitions"] = [
                 f"{t.src.value}->{t.dst.value}:{t.reason}" for t in step.transitions
@@ -382,7 +404,7 @@ class BoothApp:
                     break
                 t0 = self.clock()
                 vis = self.vision.process(fid, ts, rgb)
-                item = (fid, ts, rgb, vis, (self.clock() - t0) * 1000)
+                item = (fid, ts, rgb, vis, (self.clock() - t0) * 1000, t0)
                 if self.sync:
                     while not stop.is_set():
                         try:
@@ -457,8 +479,13 @@ class BoothApp:
 
     @classmethod
     def from_config(
-        cls, cfg: Any, log_path: str | Path | None = None, force_live: bool = False
+        cls,
+        cfg: Any,
+        log_path: str | Path | None = None,
+        force_live: bool = False,
+        source: Any = None,
     ) -> BoothApp:
+        """Build everything from ``cfg``; ``source`` replaces ``cfg.source`` (benchmarks)."""
         from avb.booth.output import open_output
         from avb.booth.safety import create_gate
         from avb.core.capture import open_source
@@ -468,9 +495,10 @@ class BoothApp:
         themes = ThemeLibrary(cfg.themes_dir)
         # before anything opens a camera or loads a generator: fail closed without classifier
         safety = create_gate(cfg.safety, cfg.generator, cfg.models_dir, cfg.sync)
-        source = open_source(
-            cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
-        )
+        if source is None:
+            source = open_source(
+                cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
+            )
         vision = Vision.from_config(cfg.vision, cfg.models_dir, cfg.gestures)
         generator = create_generator(cfg.generator, cfg.gen)
         generator.warmup()

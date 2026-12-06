@@ -182,7 +182,7 @@
 
 ## M8 效能與穩定性
 
-### [ ] T-80 全流程 benchmark
+### [~] T-80 全流程 benchmark
 - deps：T-52
 - 做什麼：`make bench` 端到端：各階段 p50/p95、延遲、顯存峰值。
 - 驗收：報告產出；`[CUDA]` 數字符合 SPEC 1 目標，不符合時列出瓶頸並拆出優化任務。
@@ -191,6 +191,11 @@
 - deps：T-21, T-50
 - 做什麼：生成程序 watchdog、顯存不足降級、相機斷線重連、記憶體監控。
 - 驗收：headless 連續 30 分鐘記憶體成長 < 5%；模擬生成程序崩潰後 10 s 內恢復到 IDLE；`[HUMAN][CUDA]` 實機連續 4 小時。
+
+### [ ] T-82 vision 在 1080p 相機輸入下的效能（由 T-80 拆出）
+- deps：T-80
+- 做什麼：相機 1920×1080 時，vision 執行緒 p50 40 ms，整條管線只剩 24 fps（Mac Passthrough）。MediaPipe 的輸入與分割遮罩的平滑改在縮小的影像上做（例如長邊 960），landmark 換算回原座標，遮罩最後才放大。
+- 驗收：`make bench` 的 pipeline 階段（Mac、Passthrough、相機 1920×1080）輸出 ≥ 30 fps；縮小前後 landmark 誤差 < 2 px（合成或錄影 fixture），遮罩 IoU ≥ 0.97；既有的 vision 測試全部通過。
 
 ---
 

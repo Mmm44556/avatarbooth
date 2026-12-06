@@ -255,3 +255,24 @@ def test_passthrough_pipeline_reaches_30fps(synthetic_dir: Path, tmp_path: Path)
 
     r = bench.bench_e2e(synthetic_dir / "crossing.avi", tmp_path)
     assert r["fps"] >= 30, r
+
+
+def test_latency_is_logged_from_capture_to_output(tmp_path: Path, synthetic_dir: Path) -> None:
+    app, log = _app(tmp_path, synthetic_dir, "crossing")
+    app.run()
+    app.close()
+    live = [r for r in _records(log) if r["state"] == "LIVE"]
+    assert live and all("latency_ms" in r for r in live)
+    # sync: capture -> output covers vision and everything after it for the same frame
+    assert all(r["latency_ms"] >= r["stages_ms"]["vision"] for r in live)
+    assert all("latency_ms" not in r for r in _records(log) if r["state"] == "IDLE")
+
+
+def test_null_output_counts_frames() -> None:
+    import numpy as np
+
+    from avb.booth.output import NullOutput, open_output
+
+    out = open_output("null")
+    assert isinstance(out, NullOutput)
+    assert out.write(np.zeros((4, 4, 3), np.uint8), 0) == [] and out.frames == 1

@@ -1,8 +1,12 @@
 """Benchmark entry point for ``make bench``; writes ``reports/bench.json``.
 
 Stages so far: ``remote_roundtrip`` (T-21), ``upscale`` (T-43), ``e2e`` (T-52, whole
-pipeline with Passthrough) and ``generation`` (T-34, also written to
-``reports/bench_gen.json``). T-80 adds the full pipeline with a real generator.
+pipeline with Passthrough, sync), ``generation`` (T-34, also written to
+``reports/bench_gen.json``) and ``pipeline`` (T-80, also written to
+``reports/bench_pipeline.json``): the whole booth in live mode (paced camera-rate source,
+background generation) for 600 frames with any generator; per-stage p50/p95,
+camera-to-screen latency, output / generation fps, VRAM peak, SPEC 1 targets and the
+bottleneck stages when a target is missed.
 
 Generation sweep: resolution x denoising steps x number of ControlNets, each measured
 after warmup with the similarity filter off (raw generator throughput). On a CUDA host
@@ -139,6 +143,191 @@ def bench_e2e(video: Path | None = None, out_dir: Path | None = None) -> dict[st
         "mean_stage_ms": summary["mean_stage_ms"],
         "meets_30fps": summary["fps"] >= 30,
     }
+
+
+class LoopSource:
+    """A video looped to ``frames`` frames at ``fps`` (paced like a camera), resized to
+    the camera resolution. Frame ids and timestamps continue across loops."""
+
+    def __init__(
+        self, video: Path, frames: int, fps: float = 30.0, size: tuple[int, int] = (1920, 1080)
+    ) -> None:
+        from avb.core.capture import VideoSource
+
+        with VideoSource(video) as src:
+            self.clip = [rgb for _, _, rgb in src]
+        if not self.clip:
+            raise ValueError(f"no frames in {video}")
+        self.frames, self.fps, self.size = frames, fps, size
+
+    def __iter__(self):
+        import cv2
+
+        t0 = time.perf_counter()
+        period = 1.0 / self.fps
+        for i in range(self.frames):
+            wait = t0 + i * period - time.perf_counter()
+            if wait > 0:
+                time.sleep(wait)
+            rgb = self.clip[i % len(self.clip)]
+            if (rgb.shape[1], rgb.shape[0]) != self.size:
+                rgb = cv2.resize(rgb, self.size, interpolation=cv2.INTER_LINEAR)
+            yield i, int(round(i * 1000 / self.fps)), rgb
+
+    def close(self) -> None:
+        pass
+
+
+SPEC_TARGETS = {"gen_fps": 20.0, "latency_p50_ms": 150.0, "output_fps": 30.0}
+FRAME_STAGES = ("vision", "state", "conditioning", "generate", "safety", "temporal")
+FRAME_STAGES += ("composite", "ui", "output", "total")
+
+
+def pipeline_stats(records: list[dict[str, Any]], wall_s: float, frames_in: int) -> dict[str, Any]:
+    """Per-stage p50/p95, latency, fps from per-frame log records."""
+    stages: dict[str, Any] = {}
+    for k in FRAME_STAGES:
+        xs = [r["stages_ms"][k] for r in records if k in r.get("stages_ms", {})]
+        if xs:
+            stages[k] = _pct(xs)
+    gen = [r["gen_latency_ms"] for r in records if "gen_latency_ms" in r]
+    # in live mode the same result is shown on several frames: count each once
+    by_frame = {
+        r.get("gen_frame", r["frame_id"]): r["gen_latency_ms"]
+        for r in records
+        if "gen_latency_ms" in r
+    }
+    lat = [r["latency_ms"] for r in records if "latency_ms" in r]
+    out: dict[str, Any] = {
+        "frames_in": frames_in,
+        "frames_processed": len(records),
+        "input_dropped": frames_in - len(records),
+        "wall_s": round(wall_s, 3),
+        "output_fps": round(len(records) / wall_s, 2) if wall_s > 0 else 0.0,
+        "gen_fps": round(len(by_frame) / wall_s, 2) if wall_s > 0 else 0.0,
+        "stages": stages,
+        "generator_ms": _pct(list(by_frame.values())) if gen else None,
+        "latency": _pct(lat) if lat else None,
+        "safety_blocked": sum(1 for r in records if r.get("safety") == "blocked"),
+    }
+    return out
+
+
+def assess(stats: dict[str, Any], dry_run: bool, budget_ms: float = 1000 / 30) -> dict[str, Any]:
+    """SPEC 1 targets. Dry run (Passthrough on a dev machine): only the >= 30 fps pipeline
+    target applies; generation targets need the real generator ([CUDA])."""
+    lat = stats["latency"]["p50_ms"] if stats["latency"] else float("inf")
+    if dry_run:
+        targets = {"output_fps>=30": stats["output_fps"] >= 29.5}  # paced at 30: allow jitter
+    else:
+        targets = {
+            "gen_fps>=20": stats["gen_fps"] >= SPEC_TARGETS["gen_fps"],
+            "latency_p50<=150ms": lat <= SPEC_TARGETS["latency_p50_ms"],
+            "output_fps>=30": stats["output_fps"] >= 29.5,
+        }
+    bottlenecks = []
+    if not all(targets.values()):
+        # main-thread stages share one frame budget; vision and generation run in
+        # their own threads and are limited by their own time per frame
+        ranked = [(k, v["p95_ms"]) for k, v in stats["stages"].items() if k != "total"]
+        if stats["generator_ms"]:
+            ranked.append(("generator (worker thread)", stats["generator_ms"]["p95_ms"]))
+        for k, p95 in sorted(ranked, key=lambda kv: -kv[1])[:4]:
+            bottlenecks.append(
+                {"stage": k, "p95_ms": p95, "share_of_frame_budget": round(p95 / budget_ms, 2)}
+            )
+    return {"targets": targets, "meets_all": all(targets.values()), "bottlenecks": bottlenecks}
+
+
+def bench_pipeline(
+    generator: str = "passthrough",
+    frames: int = 600,
+    fps: float = 30.0,
+    camera: tuple[int, int] = (1920, 1080),
+    video: Path | None = None,
+    out_dir: Path | None = None,
+    overrides: dict[str, Any] | None = None,
+    warmup_frames: int = 30,
+) -> dict[str, Any]:
+    from avb.booth.app import BoothApp
+    from avb.config import load_config
+
+    video = video or ROOT / "fixtures" / "synthetic" / "crossing.avi"
+    out_dir = out_dir or ROOT / "reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log = out_dir / "bench_pipeline.jsonl"  # numbers only
+    cfg = load_config(
+        None,
+        {
+            "source": str(video),
+            "generator": generator,
+            "output": "null",
+            "headless": True,
+            "sync": False,
+            "themes_dir": str(ROOT / "themes"),
+            "models_dir": str(ROOT / "models"),
+            "display.fps": int(fps),
+            **(overrides or {}),
+        },
+    )
+    source = LoopSource(video, frames, fps, camera)
+    app = BoothApp.from_config(cfg, log_path=log, force_live=True, source=source)
+    try:
+        summary = app.run()
+        health = app.gen.health()
+    finally:
+        app.close()
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    steady = [r for r in records if r["frame_id"] >= warmup_frames]
+    wall = summary["wall_s"] * len(steady) / max(len(records), 1)
+    stats = pipeline_stats(steady, wall, frames - warmup_frames)
+    dry_run = generator == "passthrough"
+    result = {
+        "generator": generator,
+        "dry_run": dry_run,
+        "camera": f"{camera[0]}x{camera[1]}@{fps:g}",
+        "generation": f"{cfg.gen.width}x{cfg.gen.height}",
+        "output": f"{cfg.display.width}x{cfg.display.height}",
+        "warmup_frames": warmup_frames,
+        **stats,
+        "vram_peak_mb": health.get("vram_peak_mb"),
+        "similarity_skip_ratio": health.get("similarity_filter", {}).get("skip_ratio"),
+        **assess(stats, dry_run),
+        "notes": (
+            "latency = frame leaves the source -> its generated version is output; a real "
+            "camera adds sensor/USB/driver delay and the display adds scan-out."
+        ),
+    }
+    return result
+
+
+def pipeline_markdown(r: dict[str, Any]) -> str:
+    lines = [
+        f"生成器 {r['generator']}{'（dry run）' if r['dry_run'] else ''}；相機 {r['camera']}；"
+        f"生成 {r['generation']}；輸出 {r['output']}",
+        "",
+        "| 階段 | p50 ms | p95 ms |",
+        "|---|---|---|",
+    ]
+    for k, v in r["stages"].items():
+        lines.append(f"| {k} | {v['p50_ms']} | {v['p95_ms']} |")
+    if r["generator_ms"]:
+        g = r["generator_ms"]
+        lines.append(f"| 生成器本身（worker） | {g['p50_ms']} | {g['p95_ms']} |")
+    if r["latency"]:
+        lat = r["latency"]
+        lines.append(f"| **端到端延遲** | {lat['p50_ms']} | {lat['p95_ms']} |")
+    lines += [
+        "",
+        f"輸出 {r['output_fps']} fps；生成 {r['gen_fps']} fps；丟棄輸入 {r['input_dropped']} 幀；"
+        f"顯存峰值 {r['vram_peak_mb'] if r['vram_peak_mb'] is not None else '—'} MB",
+        "目標：" + "、".join(f"{k} {'✅' if ok else '❌'}" for k, ok in r["targets"].items()),
+    ]
+    if r["bottlenecks"]:
+        lines.append(
+            "瓶頸：" + "、".join(f"{b['stage']} p95 {b['p95_ms']} ms" for b in r["bottlenecks"])
+        )
+    return "\n".join(lines)
 
 
 TARGET_FPS = 20.0
@@ -307,7 +496,14 @@ def run_generation_stage(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     env = os.environ.get
     ap = argparse.ArgumentParser(description="avatarbooth benchmarks")
-    ap.add_argument("--stages", default="remote_roundtrip,upscale,e2e,generation")
+    ap.add_argument("--stages", default="remote_roundtrip,upscale,e2e,generation,pipeline")
+    ap.add_argument(
+        "--pipeline-generator",
+        default=env("AVB_BENCH_GENERATOR", "passthrough"),
+        help="passthrough | streamdiffusion | remote://host:port",
+    )
+    ap.add_argument("--pipeline-frames", type=int, default=600)
+    ap.add_argument("--pipeline-camera", default="1920x1080")
     ap.add_argument("--gen-model", default=env("AVB_BENCH_MODEL", ""))
     ap.add_argument(
         "--gen-controlnets",
@@ -350,6 +546,30 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(markdown_table(gen))
         print(f"best: {gen['best']}  meets {gen['target_fps']} fps: {gen['meets_target']}")
+    if "pipeline" in stages:
+        overrides: dict[str, Any] = {}
+        if args.pipeline_generator == "streamdiffusion":
+            cns = [c for c in args.gen_controlnets.split(",") if c]
+            overrides = {
+                "gen.base_model": args.gen_model,
+                "gen.lcm_lora": args.gen_lcm_lora,
+                "gen.vae_model": args.gen_vae,
+                "gen.acceleration": args.gen_acceleration,
+                **dict(zip(("gen.controlnet_pose", "gen.controlnet_canny"), cns, strict=False)),
+            }
+        cw, ch = (int(x) for x in args.pipeline_camera.split("x"))
+        pipe = bench_pipeline(
+            args.pipeline_generator,
+            frames=args.pipeline_frames,
+            camera=(cw, ch),
+            out_dir=out_dir,
+            overrides=overrides,
+        )
+        report["stages"]["pipeline"] = pipe
+        (out_dir / "bench_pipeline.json").write_text(
+            json.dumps({k: report[k] for k in ("timestamp", "machine")} | pipe, indent=2)
+        )
+        print(pipeline_markdown(pipe))
     out = out_dir / "bench.json"
     out.write_text(json.dumps(report, indent=2))
     print(f"wrote {out}")
