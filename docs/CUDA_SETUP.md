@@ -122,7 +122,7 @@ v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
 v2_mode = "single"
 v2_use_taehv = true
 v2_steps = 2
-v2_delay_s = 2.0          # Lucy-style lag; GPU thread stays busy. 0 = sync.
+v2_delay_s = 1.0          # Lucy-style lag; GPU thread stays busy. 0 = sync.
 restyle_path = true       # skip seg / ControlNet maps / DIS (auto-on if [server] is V2)
 ```
 

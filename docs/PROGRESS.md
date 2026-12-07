@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-35.b V2 預設延遲改 1 s  [~]
+- 做了什麼：`gen.v2_delay_s` 預設 2 → 1。實機 2 秒跟手太慢；1 秒仍走 GPU 執行緒，避免同步卡住。
+- 量測數字：無（設定值）。
+- 下一輪注意事項：Windows `config.toml` 若已寫 `v2_delay_s = 2.0` 要改成 `1.0` 並重開 A。
+
 ## 2026-12-07  T-35.b V2 restyle path：少跑視覺與限制執行緒  [~]
 - 做了什麼：`restyle_path_enabled`（V2 本機或 `[server] generator = streamdiffusionv2`）。Booth 不載分割模型、不畫 pose map、DIS 關閉；推論長邊上限 640。`limit_cpu_threads(2)` 在 `avb` / `avb-server` 啟動時執行。nvidia 範本改 384×672、相機 720p、`safety.every_n = 8`。
 - 量測數字：Mac 單元測試（pose-only 全 1 遮罩、DIS off identity、OMP env）。Windows CPU/RAM 待實機。

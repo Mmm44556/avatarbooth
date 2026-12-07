@@ -27,7 +27,7 @@ acceleration = "xformers"    # stay on xformers until TRT import stubs land; do 
 # v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
 # v2_use_taehv = true
 # v2_steps = 2
-# v2_delay_s = 2.0         # display lag so the GPU can keep a full chunk queue
+# v2_delay_s = 1.0         # display lag so the GPU can keep a full chunk queue
 
 [display]
 width = 1080

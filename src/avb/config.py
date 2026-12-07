@@ -101,7 +101,7 @@ class GenConfig:
     v2_use_taehv: bool = True
     v2_steps: int = 2
     # Display lag so the GPU can keep a full chunk queue (Lucy-style). 0 = block in generate().
-    v2_delay_s: float = 2.0
+    v2_delay_s: float = 1.0
     # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
     # Also auto-on when generator or server.generator is streamdiffusionv2.
     restyle_path: bool = False

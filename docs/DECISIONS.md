@@ -280,7 +280,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 ## D-34 StreamDiffusionV2 原型後端（T-35.b）
 人工要求先把「整段即時重畫」做起來，商用授權暫擱。因此 T-35.b 解除 BLOCKED，**僅限內部原型**，正式販售前仍要法務對 D-22 的 CausVid CC-BY-NC-SA 疑慮拍板。
 - **後端**：`avb --generator streamdiffusionv2`。逐幀進、chunk 出（V2 一次處理 `4 * num_frame_per_block` 幀）；不夠一個 chunk 時沿用上一張解碼結果。
-- **播出延遲（`gen.v2_delay_s`，預設 2 s）**：GPU 執行緒持續消化 chunk，`generate()` 只進佇列、依 `delay_s × fps` 幀再播出。畫面晚 1–3 秒，換 GPU 滿載與 ZeroMQ 不被單次 DiT 卡住。`v2_delay_s = 0` 回到同步（測試／除錯）。
+- **播出延遲（`gen.v2_delay_s`，預設 1 s）**：GPU 執行緒持續消化 chunk，`generate()` 只進佇列、依 `delay_s × fps` 幀再播出。畫面晚約 1 秒，換 GPU 滿載與 ZeroMQ 不被單次 DiT 卡住。`v2_delay_s = 0` 回到同步（測試／除錯）。
 - **不包相似度過濾**：跳幀會弄亂 KV cache。
 - **不進 `uv.lock`**：與 SD1.5 StreamDiffusion 的 numpy / diffusers 版本衝突。生成程序獨立安裝（`docs/CUDA_SETUP.md`）。
 - **Pose ControlNet 不送進 V2**：模型是影片 v2v，只吃鏡頭畫面和 prompt。主題切換 = `prepare(prompt)`。
