@@ -87,6 +87,8 @@ def _create_backend(spec: str, gen_cfg: Any = None, models_dir: str = "models") 
                 use_taehv=gen_cfg.v2_use_taehv,
                 fps=int(gen_cfg.v2_fps),
                 stall_s=float(gen_cfg.v2_stall_s),
+                refresh_changed=float(gen_cfg.v2_refresh_changed),
+                refresh_min_s=float(gen_cfg.v2_refresh_min_s),
             )
         )
     if spec.startswith("remote://"):

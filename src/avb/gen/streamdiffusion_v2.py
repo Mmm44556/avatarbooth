@@ -59,6 +59,21 @@ class V2BackendConfig:
     use_taehv: bool = True
     fps: int = 16
     stall_s: float = 3.0  # chunks fed but no output this long -> GenerationError + reset
+    # V2 keeps the first frames after prepare() as permanent attention sinks: once the
+    # scene differs from them (fraction of changed pixels) for 3 chunks, re-prepare so
+    # old content stops bleeding in as ghosts. 0 disables.
+    refresh_changed: float = 0.25
+    refresh_min_s: float = 4.0  # at most one sink refresh per this many seconds
+
+
+def _thumb(img: np.ndarray) -> np.ndarray:
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    return cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def _changed(a: np.ndarray, b: np.ndarray) -> float:
+    """Fraction of thumbnail pixels that differ by more than 24 gray levels."""
+    return float((np.abs(a - b) > 24.0).mean())
 
 
 def cuda_available() -> bool:
@@ -124,9 +139,17 @@ class StreamDiffusionV2Generator:
         self._pipe: V2Pipeline | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        # camera frames waiting for a chunk, with their request frame ids
         self._buf: list[np.ndarray] = []
-        self._out: deque[np.ndarray] = deque()
+        self._buf_ids: list[int] = []
+        # frame ids of chunks fed but not decoded yet ("single" mode lags a few chunks)
+        self._pending_ids: deque[list[int]] = deque()
+        self._out: deque[tuple[int, np.ndarray]] = deque()  # (source frame id, decode)
         self._last: np.ndarray | None = None
+        self._last_id: int | None = None
+        self._sink: np.ndarray | None = None  # thumbnail of the first chunk after prepare()
+        self._diverged = 0
+        self._prepared_t = time.monotonic()
         self._warm = False  # first chunk uses 1 + chunk_size frames
         self._epoch = 0
         self._pending_theme: ThemeParams | None = None
@@ -139,7 +162,7 @@ class StreamDiffusionV2Generator:
         self._fed_since_out = 0
         self._last_out_t = time.monotonic()
         self.stats = {"chunks_in": 0, "chunks_out": 0, "none_chunks": 0, "chunk_errors": 0}
-        self.stats.update(dropped_in=0, stall_resets=0, shown=0, unshown=0)
+        self.stats.update(dropped_in=0, stall_resets=0, shown=0, unshown=0, sink_refreshes=0)
         self.stats.update(last_chunk_in=0, last_chunk_out=0, last_chunk_ms=0)
         self._ready = threading.Event()
         self._load_error: str | None = None
@@ -166,12 +189,17 @@ class StreamDiffusionV2Generator:
             set_noise(theme.strength)
         self._pipe.prepare(theme.prompt)
 
-    def _reset_locked(self) -> None:
-        """Drop buffered frames (caller holds the lock); the GPU thread re-prepares."""
+    def _reset_locked(self, keep_last: bool = False) -> None:
+        """Drop buffered frames (caller holds the lock); the GPU thread re-prepares.
+        ``keep_last``: hold the last decode on screen until the new stream decodes."""
         self._epoch += 1
         self._buf.clear()
+        self._buf_ids.clear()
+        self._pending_ids.clear()
         self._out.clear()
-        self._last = None
+        if not keep_last:
+            self._last, self._last_id = None, None
+        self._sink, self._diverged = None, 0
         self._warm = False
         self._next_in_ts = None
         self._fed_since_out = 0
@@ -199,20 +227,24 @@ class StreamDiffusionV2Generator:
         with self._lock:
             if frame_in is not None:
                 self._buf.append(frame_in)
+                self._buf_ids.append(req.frame_id)
                 extra = len(self._buf) - 2 * (self._chunk_size() + 1)
                 if extra > 0:  # GPU fell behind the grid: keep only recent frames
                     del self._buf[:extra]
+                    del self._buf_ids[:extra]
                     self.stats["dropped_in"] += extra
             if self._out:
-                self._last = self._out.popleft()
+                self._last_id, self._last = self._out.popleft()
                 self.stats["shown"] += 1
-            last = self._last
+            last, last_id = self._last, self._last_id
         shown = img if last is None else last
         frame = _resize(shown, img.shape[1], img.shape[0])
         latency = (time.perf_counter() - t0) * 1000.0
         self._frames += 1
         self._last_latency_ms = latency
-        return GenResult(req.frame_id, frame, latency, skipped=False)
+        # frame_id = the camera frame this decode came from (the booth matches its mask)
+        src = req.frame_id if last is None or last_id is None else last_id
+        return GenResult(src, frame, latency, skipped=False)
 
     def _keep_input_locked(self, ts_ms: int) -> bool:
         """Keep camera frames on an even PTS grid at min(fps, sustained GPU rate)."""
@@ -254,6 +286,7 @@ class StreamDiffusionV2Generator:
         try:
             self._pipe = self._factory(self.cfg)
             self._apply_theme(self.theme)
+            self._prepared_t = time.monotonic()
         except Exception as e:
             self._load_error = self._error = f"{type(e).__name__}: {e}"
             self._ready.set()
@@ -279,6 +312,8 @@ class StreamDiffusionV2Generator:
             if pending is None and len(self._buf) >= need:
                 chunk = np.stack(self._buf[:need], axis=0)  # contiguous, oldest first
                 del self._buf[:need]
+                self._pending_ids.append(self._buf_ids[:need])
+                del self._buf_ids[:need]
                 epoch = self._epoch
                 self.stats["chunks_in"] += 1
                 self._fed_since_out += 1
@@ -292,6 +327,7 @@ class StreamDiffusionV2Generator:
                 raise
             with self._lock:
                 self._last_out_t = time.monotonic()  # prepare time is not a stall
+                self._prepared_t = time.monotonic()
             return
         if chunk is None:
             self._stop.wait(0.003)
@@ -310,6 +346,7 @@ class StreamDiffusionV2Generator:
             return
         dt = time.perf_counter() - t0
         self._error = None
+        thumb = _thumb(chunk[-1])
         with self._lock:
             self.stats["last_chunk_in"] = len(chunk)
             self.stats["last_chunk_ms"] = int(dt * 1000)
@@ -318,18 +355,39 @@ class StreamDiffusionV2Generator:
             self._warm = True
             if dt > 0:  # sustained input rate: frames consumed per second of GPU time
                 self._gpu_fps = 0.7 * self._gpu_fps + 0.3 * (len(chunk) / dt)
+            if self._watch_sink_locked(thumb):
+                return
             if video is None:
                 self.stats["none_chunks"] += 1
                 return
             if video.ndim == 3:
                 video = video[None]
+            ids = self._pending_ids.popleft() if self._pending_ids else []
             self.stats["last_chunk_out"] = len(video)
             self.stats["unshown"] += len(self._out)
             self._out.clear()  # newest decode wins: no queue of stale frames
-            self._out.extend(video)
+            for j, frame in enumerate(video):
+                fid = ids[round(j * (len(ids) - 1) / max(len(video) - 1, 1))] if ids else -1
+                self._out.append((fid, frame))
             self.stats["chunks_out"] += 1
             self._fed_since_out = 0
             self._last_out_t = time.monotonic()
+
+    def _watch_sink_locked(self, thumb: np.ndarray) -> bool:
+        """Re-prepare when the scene has left the sink frames; True if a refresh started."""
+        if self._sink is None:
+            self._sink, self._diverged = thumb, 0
+            return False
+        thr = self.cfg.refresh_changed
+        if thr <= 0:
+            return False
+        self._diverged = self._diverged + 1 if _changed(thumb, self._sink) > thr else 0
+        if self._diverged < 3 or time.monotonic() - self._prepared_t < self.cfg.refresh_min_s:
+            return False
+        self.stats["sink_refreshes"] += 1
+        self._pending_theme = self.theme
+        self._reset_locked(keep_last=True)
+        return True
 
     def _report(self) -> str:
         """One console line for the operator: where the frame rate goes."""
@@ -343,7 +401,8 @@ class StreamDiffusionV2Generator:
             f"{s['last_chunk_ms']} ms/chunk, input {self._gpu_fps:.1f} fps | "
             f"last {per:.0f}s: chunks {d['chunks_in']} in / {d['chunks_out']} out, "
             f"shown {d['shown'] / per:.1f} fps, unshown {d['unshown']} | "
-            f"none {s['none_chunks']} err {s['chunk_errors']} resets {s['stall_resets']}"
+            f"none {s['none_chunks']} err {s['chunk_errors']} resets {s['stall_resets']} "
+            f"sink refreshes {s['sink_refreshes']}"
         )
 
     def warmup(self) -> None:
@@ -353,11 +412,13 @@ class StreamDiffusionV2Generator:
             with self._lock:
                 if len(self._buf) < self._need():
                     self._buf.append(dummy)  # bypasses the PTS grid
+                    self._buf_ids.append(-1)
             time.sleep(0.01)
         with self._lock:
-            warm = self._warm
-            self._reset_locked()  # never show warm-up frames to the guest
-            self._warm = warm  # the pipeline stream itself was not re-prepared
+            # never show warm-up frames, and re-prepare: the black warm-up chunk would
+            # otherwise stay in the KV cache as the permanent sink (ghosting)
+            self._pending_theme = self.theme
+            self._reset_locked()
         self._frames = 0
 
     def health(self) -> dict[str, Any]:

@@ -348,6 +348,72 @@ def test_factory_passes_v2_settings(tmp_path: Path, monkeypatch) -> None:
         g.close()
 
 
+def test_result_frame_id_is_the_source_camera_frame() -> None:
+    """The booth matches the mask to the frame a decode came from, not the newest one."""
+
+    class Lagging(FakePipeline):  # like "single" mode: one chunk of None before output
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            self.chunks.append(frames.copy())
+            return None if len(self.chunks) == 2 else 255 - frames
+
+    g, _pipe = _gen(Lagging(chunk_size=2))
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(3):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        assert g.generate(_req(src, 3)).frame_id == 0  # first decode of chunk [0, 1, 2]
+        for i in range(4, 7):  # chunk [3, 4] -> None, chunk [5, 6] -> decodes [3, 4]
+            g.generate(_req(src, i))
+            time.sleep(0.02)
+        _wait(lambda: g.health()["chunks_out"] == 2)
+        assert g.generate(_req(src, 7)).frame_id == 3
+        assert g.generate(_req(src, 8)).frame_id == 4
+    finally:
+        g.close()
+
+
+def test_sink_refresh_when_the_scene_leaves_the_first_frames() -> None:
+    g, pipe = _gen(FakePipeline(chunk_size=2), refresh_changed=0.5, refresh_min_s=0.0)
+    try:
+        dark, bright = np.zeros((8, 8, 3), np.uint8), np.full((8, 8, 3), 220, np.uint8)
+        for i in range(3):  # first chunk = sink
+            g.generate(_req(dark, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        shown = g.generate(_req(bright, 3)).image
+        for i in range(4, 12):  # 4 chunks of a different scene
+            shown = g.generate(_req(bright, i)).image
+            time.sleep(0.02)
+        _wait(lambda: g.health()["sink_refreshes"] == 1)
+        _wait(lambda: len(pipe.prompts) == 2)  # re-prepared
+        assert g.generate(_req(bright, 12)).image.shape == shown.shape
+    finally:
+        g.close()
+
+
+def test_no_sink_refresh_for_a_steady_scene() -> None:
+    g, pipe = _gen(FakePipeline(chunk_size=2), refresh_changed=0.25, refresh_min_s=0.0)
+    src = np.full((8, 8, 3), 120, np.uint8)
+    try:
+        for i in range(12):
+            g.generate(_req(src, i))
+            time.sleep(0.01)
+        _wait(lambda: g.health()["chunks_in"] >= 4)
+        assert g.health()["sink_refreshes"] == 0 and len(pipe.prompts) == 1
+    finally:
+        g.close()
+
+
+def test_warmup_reprepares_so_black_frames_are_not_the_sink() -> None:
+    g, pipe = _gen(FakePipeline(chunk_size=2))
+    try:
+        g.warmup()
+        _wait(lambda: len(pipe.prompts) == 2)
+        assert g.health()["queued"] == 0 and g.health()["buffered"] == 0
+    finally:
+        g.close()
+
+
 @pytest.mark.cuda
 def test_cuda_v2_installed_or_skip(tmp_path: Path) -> None:
     pytest.importorskip("streamdiffusionv2")

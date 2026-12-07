@@ -28,6 +28,7 @@ acceleration = "xformers"    # stay on xformers until TRT import stubs land; do 
 # v2_use_taehv = true
 # v2_steps = 2
 # v2_fps = 16              # model fps
+# v2_refresh_changed = 0.25 # scene left the V2 sink frames -> re-prepare (0 = never)
 # v2_stall_s = 3.0         # no output this long although fed -> error + stream reset
 
 [display]

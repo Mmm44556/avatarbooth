@@ -106,6 +106,10 @@ class GenConfig:
     v2_steps: int = 2
     v2_fps: int = 16  # model frame rate (passed to the V2 pipeline)
     v2_stall_s: float = 3.0  # chunks fed but no output this long -> error + stream reset
+    # V2 keeps its first frames as permanent attention sinks; re-prepare once the scene has
+    # left them (fraction of changed pixels, 0 = never) so old content stops ghosting in
+    v2_refresh_changed: float = 0.25
+    v2_refresh_min_s: float = 4.0
     # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
     # Also auto-on when generator or server.generator is streamdiffusionv2.
     restyle_path: bool = False
@@ -210,6 +214,8 @@ class AppConfig:
             raise ConfigError("gen.v2_steps must be in 1..4")
         if not 1 <= self.gen.v2_fps <= 60:
             raise ConfigError("gen.v2_fps must be in 1..60")
+        if not 0.0 <= self.gen.v2_refresh_changed <= 1.0:
+            raise ConfigError("gen.v2_refresh_changed must be in 0..1")
         if not 0.1 <= self.gen.v2_stall_s <= 60.0:
             raise ConfigError("gen.v2_stall_s must be in 0.1..60")
         if self.conditioning.follow_people not in ("auto", "on", "off"):
