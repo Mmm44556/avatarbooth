@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-99 V2 專用 bench  [~]
+- 做了什麼：`tools/bench_v2.py`（`make bench-v2`）。依 PTS 以相機速率把影片送進 V2（本機 `streamdiffusionv2`、`remote://` 伺服器，或 `--fake` 假管線），只計「新的」生成幀：TTFF、新幀 fps、幀間隔 p50/p95、最長定格、內容延遲（來源相機幀送出 → 對應的生成幀出現）、chunk ms p50/p95（health 每 0.5 s 取樣）、sink refresh／stall reset／chunk 錯誤／OOM 次數；有 `nvidia-smi` 時每 200 ms 取樣 GPU 使用率與顯存。每次 run 前 `reset_stream`（像新訪客），預設 3 次 × 60 s 取中位數，報告附 GPU 型號、解析度、步數、模式、taehv、pace 與 refresh 設定。輸出 `reports/bench_v2.json`。來源：總報告 H5、C14。
+- 量測數字：Mac `--fake`（270 ms/chunk 假管線，dry run，不是 GPU 數字）：新幀 11.1 fps、幀間隔 p50 35 ms／p95 198 ms（「4 幀連發後停住」）、內容延遲 p50 ≈ 720 ms。⚠️ 真實 V2 數字尚未實測。
+- 問題與處理：沒有加 `encode/denoise/decode` 分段計時：需要改上游呼叫點並在 GPU 上 `synchronize`，留給 NVIDIA 主機時再加。
+- 下一輪注意事項：`[CUDA]` 在 NVIDIA 主機跑 `make bench-v2`（或 `--generator remote://127.0.0.1:5555` 對著現場伺服器），把中位數寫回 PROGRESS，據此重估 D-29 目標，並 A/B `gen.v2_pace`、`v2_steps`、`v2_mode`、解析度。
+
 ## 2026-12-07  T-98 V2 主題與文件  [~]
 - 做了什麼：三個示範主題（都是 `person_on_camera`，背景用真實相機）的 prompt 只描述人物與光線：拿掉球場、人群、燈光等背景描述（生成的背景最後會被丟掉，描述背景只會逼模型大幅改寫，還可能畫出被當成人貼上的觀眾），拿掉「no logos and no crest」這類否定詞（V2 沒有負面提示詞，否定詞反而可能誘發標誌），改成「plain … jersey, soft natural light」。`negative_prompt` 保留給 SD1.5 路徑。V2 第一次載入主題時印一次提醒：negative_prompt／seed／steps／guidance_scale 不會被使用。文件：D-23 補「V2 路徑沒有負面提示詞那一層」；D-34 的播出段落改成現況（移除 `v2_delay_s` 敘述）並註明 V2 達不到 D-29 的 150 ms；授權表 V2 列改為「原型例外（D-34）」；CUDA_SETUP 的 fps 註明是論文 4×4090 數字、單卡待實測；nvidia 範本拿掉舊的 `timeout_ms = 8000`／`watchdog_s = 30` 建議。來源：總報告 M8、C11、C12、C15。
 - 量測數字：Mac 單元測試通過。新 prompt 的畫面效果 ⚠️ 尚未實測。

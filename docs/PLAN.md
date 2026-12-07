@@ -281,7 +281,7 @@
 - 做什麼：示範主題 prompt 只描述人物、拿掉否定詞（「no logos」）；V2 載入主題時對不使用的欄位（negative_prompt、seed、steps、guidance_scale）印一次警告；更新 D-23、D-34、授權表、CUDA_SETUP 的 fps 出處、nvidia 範本的過期註解。
 - 驗收：主題 lint 通過、prompt 不含否定詞與背景描述；`make check` 通過。
 
-### [ ] T-99 V2 專用 bench（H5、C14）
+### [~] T-99 V2 專用 bench（H5、C14）
 - deps：T-80
 - 做什麼：`tools/bench_v2.py`：依 PTS 以相機速率餵影片給 V2（本機或 remote），量只計新幀的 fps、幀間隔 p50/p95、最長定格、chunk ms、TTFF、sink refresh 次數；有 `nvidia-smi` 時取樣 GPU 使用率與顯存；跑 N 次取中位數，紀錄附設定。
 - 驗收：用假 pipeline 在 Mac 可跑並輸出 `reports/bench_v2.json`；`[CUDA]` 在 NVIDIA 主機跑出基準。

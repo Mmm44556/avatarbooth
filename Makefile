@@ -1,4 +1,4 @@
-.PHONY: check lint format test test-fast test-cuda licenses bench fixtures models venv-fix
+.PHONY: check lint format test test-fast test-cuda licenses bench bench-v2 fixtures models venv-fix
 
 check: venv-fix lint licenses test
 
@@ -35,3 +35,7 @@ fixtures: venv-fix
 
 bench: venv-fix
 	uv run python tools/bench.py
+
+# StreamDiffusionV2 (T-99): needs the V2 environment, or ARGS=--fake for a dry run
+bench-v2: venv-fix
+	uv run --no-sync python tools/bench_v2.py --config config.toml $(ARGS)
