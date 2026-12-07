@@ -542,3 +542,52 @@ def test_booth_pauses_segmentation_only_when_idle_and_empty(
     assert all(
         on for i, (s, _n, on) in enumerate(seen) if s == "LIVE" and i and seen[i - 1][0] == "LIVE"
     )
+
+
+def test_close_survives_a_failing_close(tmp_path: Path, synthetic_dir: Path) -> None:
+    """T-96: one close raising does not leave the rest open."""
+
+    class Bad(PassthroughGenerator):
+        def close(self) -> None:
+            raise RuntimeError("driver hung")
+
+    app, _log = _app(tmp_path, synthetic_dir, "enter_exit", gen=Bad())
+    closed: list[str] = []
+    app.output.close = lambda: closed.append("output")  # type: ignore[method-assign]
+    app.vision.close = lambda: closed.append("vision")  # type: ignore[attr-defined]
+    app.close()
+    assert closed == ["output", "vision"]
+
+
+def test_failed_build_closes_what_was_opened(monkeypatch, synthetic_dir: Path) -> None:
+    """T-96: from_config failing half-way closes the generator and vision it opened."""
+    closed: list[str] = []
+
+    class Gen(PassthroughGenerator):
+        def close(self) -> None:
+            closed.append("generator")
+
+    class Vis:
+        def close(self) -> None:
+            closed.append("vision")
+
+    def no_output(*_a, **_k):
+        raise RuntimeError("no display")
+
+    monkeypatch.setattr("avb.gen.factory.create_generator", lambda *_a, **_k: Gen())
+    monkeypatch.setattr("avb.core.vision.Vision.from_config", lambda *_a, **_k: Vis())
+    monkeypatch.setattr("avb.booth.output.open_output", no_output)
+    cfg = load_config(
+        None,
+        {
+            "headless": True,
+            "sync": True,
+            "safety.checker": "none",
+            "themes_dir": str(ROOT / "themes"),
+            **SMALL,
+        },
+    )
+    fx = msf.load_fixture("enter_exit", synthetic_dir)
+    with pytest.raises(RuntimeError, match="no display"):
+        BoothApp.from_config(cfg, source=VideoSource(fx.video, realtime=False))
+    assert sorted(closed) == ["generator", "vision"]

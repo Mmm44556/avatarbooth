@@ -223,3 +223,32 @@ def test_cuda_img2img_reasonable_and_reproducible() -> None:
     hf = np.abs(np.diff(gray, axis=1)).mean()
     assert hf < 40  # not per-pixel noise (random noise gives ~85)
     assert np.abs(a.astype(int) - b).mean() < 3  # same seed -> same result (fp16 tolerance)
+
+
+def test_hot_update_waits_for_the_running_frame() -> None:
+    """T-96: a theme hot update never changes stream params while img2img runs."""
+    import threading
+    import time
+
+    g = _gen(ThemeParams(prompt="a", strength=0.5, steps=2))
+    w = FakeWrapper.instances[0]
+    events: list[str] = []
+    inside = threading.Event()
+    real = w.img2img
+
+    def slow_img2img(image, prompt=None):
+        events.append("start")
+        inside.set()
+        time.sleep(0.1)
+        events.append("end")
+        return real(image, prompt)
+
+    w.img2img = slow_img2img  # type: ignore[method-assign]
+    w.update_stream_params = lambda **kw: events.append("update")  # type: ignore[method-assign]
+    req = GenRequest(0, 0, np.zeros((64, 64, 3), np.uint8), {}, "t", 0)
+    t = threading.Thread(target=g.generate, args=(req,))
+    t.start()
+    inside.wait(1)
+    g.load_theme(ThemeParams(prompt="b", strength=0.6, steps=2))
+    t.join(2)
+    assert events == ["start", "end", "update"]

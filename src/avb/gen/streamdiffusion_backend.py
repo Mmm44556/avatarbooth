@@ -234,6 +234,9 @@ class StreamDiffusionGenerator:
         self.cfg = cfg
         self._factory = wrapper_factory or _default_wrapper_factory
         self._lock = threading.Lock()
+        # held while a wrapper runs a frame, is hot-updated or released: a theme switch on
+        # the main thread must not change stream params under img2img (T-96)
+        self._run_lock = threading.RLock()
         self._token = 0  # bumped by every load_theme; stale background builds are dropped
         self._builder: threading.Thread | None = None
         self._frames = 0
@@ -351,7 +354,7 @@ class StreamDiffusionGenerator:
             )
             if controls:
                 params["controlnet_config"] = self._cn_config(controls, theme.controlnets)
-            with self._lock:
+            with self._run_lock, self._lock:
                 pipe.wrapper.update_stream_params(**params)
                 self._pipe = _Pipeline(pipe.wrapper, theme, t_index, controls)
             return
@@ -377,7 +380,8 @@ class StreamDiffusionGenerator:
             token = self._token
             old, self._pipe = self._pipe, None
         if old is not None:
-            _release(old.wrapper)
+            with self._run_lock:
+                _release(old.wrapper)
         self._install(self._make_pipeline(theme), token)
 
     def _build_in_background(self, theme: ThemeParams, token: int) -> None:
@@ -397,7 +401,8 @@ class StreamDiffusionGenerator:
             old, self._pipe = self._pipe, new
             self._error = None
         if old is not None and old.wrapper is not new.wrapper:
-            _release(old.wrapper)
+            with self._run_lock:  # not while a frame still runs on it
+                _release(old.wrapper)
 
     def wait_ready(self, timeout: float | None = None) -> bool:
         """Block until a pending background rebuild finished. True if none is pending."""
@@ -422,12 +427,13 @@ class StreamDiffusionGenerator:
         if pipe is None:
             raise GenerationError("generator is closed")
         try:
-            for i, (kind, _) in enumerate(pipe.controls):
-                ctrl = req.control.get(kind)
-                if ctrl is None:  # nobody in frame / map not computed: no guidance
-                    ctrl = np.zeros((h, w, 3), np.uint8)
-                pipe.wrapper.update_control_image(i, _to_pil(ctrl, w, h))
-            out = pipe.wrapper.img2img(pil)
+            with self._run_lock:
+                for i, (kind, _) in enumerate(pipe.controls):
+                    ctrl = req.control.get(kind)
+                    if ctrl is None:  # nobody in frame / map not computed: no guidance
+                        ctrl = np.zeros((h, w, 3), np.uint8)
+                    pipe.wrapper.update_control_image(i, _to_pil(ctrl, w, h))
+                out = pipe.wrapper.img2img(pil)
         except Exception as e:
             self._error = f"{type(e).__name__}: {e}"
             if is_oom(e):
@@ -478,7 +484,8 @@ class StreamDiffusionGenerator:
             self._token += 1  # drop any pending build
             pipe, self._pipe = self._pipe, None
         if pipe is not None:
-            _release(pipe.wrapper)
+            with self._run_lock:
+                _release(pipe.wrapper)
 
 
 def _to_pil(img: np.ndarray, w: int, h: int) -> Any:

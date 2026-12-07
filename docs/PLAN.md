@@ -266,7 +266,7 @@
 - 做什麼：WebcamSource 設 `CAP_PROP_BUFFERSIZE=1`、可選 `camera.fourcc`（例如 MJPG）；即時模式用獨立抓幀執行緒只保留最新一幀，時間戳在抓到時記錄。
 - 驗收：處理比相機慢時拿到的是最新幀（假 VideoCapture 測試）；不支援的屬性記入 `unsupported`；`[HUMAN]` 拍碼錶比較延遲。
 
-### [ ] T-96 資源釋放與 SD1.5 熱更新競態（M12）
+### [x] T-96 資源釋放與 SD1.5 熱更新競態（M12）
 - deps：T-52, T-31
 - 做什麼：`BoothApp.close()` 個別保護每個物件；`from_config` 中途失敗時釋放已建立的資源；SD1.5 `load_theme` 熱更新與 `generate` 用同一把鎖。
 - 驗收：其中一個 close 丟例外時其他仍被關閉；建構中途失敗時已開的資源被關閉。

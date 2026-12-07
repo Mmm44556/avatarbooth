@@ -125,6 +125,16 @@ def mem_mb() -> float:
     return round(mi.rss / 2**20, 1)
 
 
+def _close_quietly(obj: Any) -> None:
+    close = getattr(obj, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception as e:  # noqa: BLE001 - shutting down: report, close the rest
+        print(f"avb: closing {type(obj).__name__} failed: {type(e).__name__}: {e}", flush=True)
+
+
 class GenWorker:
     """Background generation with latest-request-wins semantics (live mode)."""
 
@@ -788,13 +798,12 @@ class BoothApp:
             self._log.write(json.dumps({"event": "camera_stall", "stall_s": stall}) + "\n")
 
     def close(self) -> None:
+        """Close everything; one failing close does not leave the others open (T-96)."""
         if self.worker is not None:
-            self.worker.close()
+            _close_quietly(self.worker)
         objs = (self.output, self.gen, self.vision, self.source, self.share, self.safety)
         for obj in (*objs, self.gen_segmenter):
-            close = getattr(obj, "close", None)
-            if callable(close):
-                close()
+            _close_quietly(obj)
         if self._log is not None:
             self._log.close()
             self._log = None
@@ -816,71 +825,86 @@ class BoothApp:
         from avb.core.vision import Vision
         from avb.gen.factory import create_generator
 
-        themes = ThemeLibrary(cfg.themes_dir)
-        restyle = restyle_path_enabled(cfg)
-        if restyle:
-            print(
-                "avb: restyle path (no segmentation, no ControlNet maps, no DIS)",
-                flush=True,
-            )
-        # before anything opens a camera or loads a generator: fail closed without classifier
-        safety = create_gate(cfg.safety, cfg.generator, cfg.models_dir, cfg.sync)
-        if source is None:
-            source = open_source(
-                cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
-            )
-        side = cfg.vision.infer_max_side
-        if restyle and (side == 0 or side > 640):
-            side = 640
-        # V2 restyle skips segmentation, unless a theme composites the generated people
-        # over a background (person_on_plate / person_on_camera): that needs the mask
-        cutout = any(themes.get(t).mode != "full_frame" for t in themes.ids)
-        if restyle and cutout:
-            print("avb: person cutout themes present: segmentation stays on", flush=True)
-        gen_segmenter = None
-        if cutout and cfg.cutout.mask == "generated":
-            from avb.core.models import resolve_model
-            from avb.core.vision import MediaPipeSegmenter
+        # a failure half-way (no camera, model missing ...) closes what was already opened,
+        # so a retry does not find the camera or the server port still busy (T-96)
+        with contextlib.ExitStack() as stack:
 
-            gen_segmenter = MediaPipeSegmenter(
-                resolve_model(cfg.vision.seg_model, cfg.models_dir), category_mask=False
-            )
-        vision = Vision.from_config(
-            cfg.vision,
-            cfg.models_dir,
-            cfg.gestures,
-            segment=not restyle or cutout,
-            infer_max_side=side,
-            seg_classes=False,  # nothing in the booth reads the multiclass map (T-91)
-        )
-        generator = create_generator(cfg.generator, cfg.gen, cfg.models_dir)
-        if not cfg.generator.startswith("remote://"):
-            # avb-server warms up before it binds; a second warm-up would only reset a
-            # video generator's stream once more (T-88)
-            generator.warmup()
-        output = open_output(cfg.output, cfg.display, cfg.headless)
-        photos = (
-            PhotoStore(cfg.photo.directory, cfg.photo.retention_hours)
-            if cfg.photo.share_mode == "lan_qr"
-            else None
-        )
-        share = None
-        if photos is not None:
-            from avb.booth.share import ShareServer
+            def opened(obj: Any) -> Any:
+                stack.callback(_close_quietly, obj)
+                return obj
 
-            p = cfg.photo
-            share = ShareServer(photos, p.share_bind, p.share_port, p.share_host)
-        return cls(
-            cfg,
-            source=source,
-            vision=vision,
-            generator=generator,
-            output=output,
-            themes=themes,
-            log_path=log_path,
-            force_live=force_live,
-            photos=photos,
-            share=share,
-            safety=safety,
-            gen_segmenter=gen_segmenter,
-        )
+            themes = ThemeLibrary(cfg.themes_dir)
+            restyle = restyle_path_enabled(cfg)
+            if restyle:
+                print(
+                    "avb: restyle path (no segmentation, no ControlNet maps, no DIS)",
+                    flush=True,
+                )
+            # before anything opens a camera or loads a generator: fail closed without classifier
+            safety = opened(create_gate(cfg.safety, cfg.generator, cfg.models_dir, cfg.sync))
+            if source is None:  # a source passed in stays the caller's to close
+                source = open_source(
+                    cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
+                )
+                opened(source)
+            side = cfg.vision.infer_max_side
+            if restyle and (side == 0 or side > 640):
+                side = 640
+            # V2 restyle skips segmentation, unless a theme composites the generated people
+            # over a background (person_on_plate / person_on_camera): that needs the mask
+            cutout = any(themes.get(t).mode != "full_frame" for t in themes.ids)
+            if restyle and cutout:
+                print("avb: person cutout themes present: segmentation stays on", flush=True)
+            gen_segmenter = None
+            if cutout and cfg.cutout.mask == "generated":
+                from avb.core.models import resolve_model
+                from avb.core.vision import MediaPipeSegmenter
+
+                gen_segmenter = opened(
+                    MediaPipeSegmenter(
+                        resolve_model(cfg.vision.seg_model, cfg.models_dir), category_mask=False
+                    )
+                )
+            vision = opened(
+                Vision.from_config(
+                    cfg.vision,
+                    cfg.models_dir,
+                    cfg.gestures,
+                    segment=not restyle or cutout,
+                    infer_max_side=side,
+                    seg_classes=False,  # nothing in the booth reads the multiclass map (T-91)
+                )
+            )
+            generator = opened(create_generator(cfg.generator, cfg.gen, cfg.models_dir))
+            if not cfg.generator.startswith("remote://"):
+                # avb-server warms up before it binds; a second warm-up would only reset a
+                # video generator's stream once more (T-88)
+                generator.warmup()
+            output = opened(open_output(cfg.output, cfg.display, cfg.headless))
+            photos = (
+                PhotoStore(cfg.photo.directory, cfg.photo.retention_hours)
+                if cfg.photo.share_mode == "lan_qr"
+                else None
+            )
+            share = None
+            if photos is not None:
+                from avb.booth.share import ShareServer
+
+                p = cfg.photo
+                share = opened(ShareServer(photos, p.share_bind, p.share_port, p.share_host))
+            app = cls(
+                cfg,
+                source=source,
+                vision=vision,
+                generator=generator,
+                output=output,
+                themes=themes,
+                log_path=log_path,
+                force_live=force_live,
+                photos=photos,
+                share=share,
+                safety=safety,
+                gen_segmenter=gen_segmenter,
+            )
+            stack.pop_all()  # built: the app owns and closes everything from here
+            return app

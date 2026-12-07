@@ -576,7 +576,12 @@ class StreamDiffusionV2Generator:
         if self._worker is not None:
             self._stop.set()
             self._wake.set()
-            self._worker.join(timeout=5.0)
+            self._worker.join(timeout=30.0)
+            if self._worker.is_alive():
+                # still inside a chunk: freeing the pipeline under it could crash the
+                # process; the daemon thread ends with it (T-96)
+                print("avb-v2: GPU thread still busy at close; pipeline left open", flush=True)
+                return
             self._worker = None
         close = getattr(self._pipe, "close", None)
         if callable(close):

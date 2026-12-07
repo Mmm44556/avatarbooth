@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-96 資源釋放與 SD1.5 熱更新競態  [x]
+- 做了什麼：`BoothApp.close()` 對每個物件個別保護，一個 close 丟例外時其他仍會關閉並印出錯誤。`from_config` 用 `ExitStack`：建構中途失敗（例如沒有顯示器、模型缺檔）時，已開啟的 safety、相機（自己開的才關）、分割器、vision、生成器、輸出、分享伺服器都會被關掉。SD1.5 後端新增 `_run_lock`：熱更新 `update_stream_params`、`img2img` 與舊管線釋放互斥，主執行緒換主題不會在一幀推理中途改參數。V2 `close()` 等 GPU 執行緒最多 30 s，仍在跑 chunk 時不釋放管線（避免在使用中釋放造成程序崩潰）。來源：總報告 M12。
+- 量測數字：Mac 單元測試通過。
+- 下一輪注意事項：無。
+
 ## 2026-12-07  T-95 相機只保留最新幀  [~]
 - 做了什麼：`WebcamSource(latest_only=True)`：獨立的 `avb-cam` 執行緒不停抓幀，只保留最新一張，時間戳在抓到時記錄；`read()` 等到有新幀就回傳最新的，被覆蓋的幀數記在 `overwritten`；抓幀失敗時 `read()` 丟 `CaptureError`，`ReconnectingSource` 照常重連。同時把驅動緩衝設成 1（不支援記入 `unsupported`）。`camera.fourcc`（例如 MJPG）在設定解析度前套用。`camera.latest_only` 預設 true（`open_source` 現場路徑）；直接建構 `WebcamSource` 時預設 false，既有測試不受影響。來源：總報告 M6、C10。
 - 量測數字：Mac 單元測試通過（假相機：忙碌的消費者拿到最新幀）。實際省下的延遲 ⚠️ 尚未實測（依相機與驅動，推算 0–100 ms）。
