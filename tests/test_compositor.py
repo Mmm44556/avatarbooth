@@ -156,16 +156,14 @@ def test_tint_and_rim_only_touch_the_person() -> None:
     assert np.array_equal(toned[450, 250:270], no_rim[450, 250:270])  # not the interior
 
 
-def test_character_appearance_keeps_full_generation() -> None:
-    """Camera mask must not cut a character-init frame (heads would vanish)."""
+def test_full_frame_keeps_whole_generation() -> None:
+    """full_frame must not cut with the camera silhouette."""
     gen = np.zeros((GH, GW, 3), np.uint8)
     gen[8:64, 8:64] = (0, 220, 40)  # mark outside a typical standing silhouette
     mask = np.zeros((GH, GW), np.float32)
     mask[180:400, 70:190] = 1.0
-    theme = _theme()
-    cut = _comp(theme).compose(gen, mask)
-    theme.appearance = "character"
-    full = _comp(theme).compose(gen, mask)
+    cut = _comp(_theme()).compose(gen, mask)
+    full = _comp(_theme(mode="full_frame")).compose(gen, mask)
     # 2x upscale: gen (8,8) lands near output (16,16)
     assert list(full[24, 24]) == [0, 220, 40]
     assert list(cut[24, 24]) != [0, 220, 40]  # person_on_plate still uses the camera cutout

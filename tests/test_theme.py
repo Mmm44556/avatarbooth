@@ -53,11 +53,10 @@ def test_demo_themes_are_valid() -> None:
         assert [c.kind for c in t.params.controlnets] == list(t.controls)
     ember = lib.get("ember_foxes")
     assert ember.mode == "full_frame"
-    assert ember.appearance == "camera"
-    assert [(c.kind, c.weight) for c in ember.params.controlnets] == [("pose", 0.8)]
+    assert ember.controls == ()
+    assert ember.params.controlnets == ()
     nebula = lib.get("nebula_comets")
-    assert nebula.mode == "full_frame" and nebula.appearance == "camera"
-    assert nebula.character is None
+    assert nebula.mode == "full_frame"
     assert nebula.params.strength == 0.7
     assert lib.next_id("nebula_comets") == "ember_foxes"  # wraps around
     assert lib.next_id("jade_tide", -1) == "ember_foxes"
@@ -67,7 +66,6 @@ def test_minimal_theme_defaults(tmp_path: Path) -> None:
     t = load_theme(_theme(tmp_path, MINIMAL), blocklist=[])
     assert t.name == "Test Rovers" and t.mode == "person_on_plate"
     assert t.controls == ("pose",) and t.params.strength == 0.5 and t.params.steps == 2
-    assert t.appearance == "camera" and t.character is None
     assert t.overlay is None and t.preview is None and t.look.feather_px == 8
 
 
@@ -84,10 +82,7 @@ def test_minimal_theme_defaults(tmp_path: Path) -> None:
         (MINIMAL + "steps = 9\n", r"generation\.steps must be in"),
         (MINIMAL + 'controls = ["normal"]\n', "unknown kind 'normal'"),
         (MINIMAL + 'appearance = "swap"\n', "generation.appearance must be one of"),
-        (
-            MINIMAL + 'appearance = "character"\ncontrols = ["pose", "canny"]\n',
-            "cannot use canny",
-        ),
+        (MINIMAL + 'appearance = "character"\n', "appearance 'character' is removed"),
         (MINIMAL + '[[generation.controlnet]]\nkind = "canny"\n', "not in generation.controls"),
         (MINIMAL + '[[generation.lora]]\npath = "nope.safetensors"\n', "file not found"),
         ('mode = "split"\n' + MINIMAL, "mode must be one of"),
@@ -104,15 +99,10 @@ def test_validation_errors_are_clear(tmp_path: Path, toml: str, match: str) -> N
     assert "theme.toml" in str(e.value)  # names the file
 
 
-def test_character_appearance_loads_image(tmp_path: Path) -> None:
+def test_character_appearance_is_removed(tmp_path: Path) -> None:
     d = _theme(tmp_path, MINIMAL + 'appearance = "character"\n')
-    with pytest.raises(ThemeError, match=r"layout\.character: file not found"):
+    with pytest.raises(ThemeError, match="appearance 'character' is removed"):
         load_theme(d, blocklist=[])
-    pink = np.full((20, 10, 3), (200, 30, 80), np.uint8)
-    cv2.imwrite(str(d / "character.png"), cv2.cvtColor(pink, cv2.COLOR_RGB2BGR))
-    t = load_theme(d, blocklist=[])
-    assert t.appearance == "character" and t.character is not None
-    assert t.character.shape[2] == 3 and t.character[0, 0].tolist() == [200, 30, 80]
 
 
 def test_layout_files(tmp_path: Path) -> None:

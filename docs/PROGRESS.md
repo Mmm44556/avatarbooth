@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-84 撤回角色圖路徑（D-35）  [x]
+- 做了什麼：移除 D-33 `appearance=character` / `character.png` img2img 起點。生成一律用鏡頭畫面。示範主題改 `controls = []`、拿掉 pose ControlNet 表。`character.png` 刪除（真實球員照片，D-05）。SD1.5 StreamDiffusion 後端保留。
+- 量測數字：Mac 上 theme / compositor / app（不含 slow）通過。`pytest -m "not slow"` 其餘失敗與本任務無關：MediaPipe 權重未下載、`config.nvidia.example.toml` 已是 384×672、`test_rss_is_sampled` 取樣 frame 61 vs 60。
+- 下一輪注意事項：Windows `git pull` 後重開 A/B。V2 不吃 ControlNet，風格只看 prompt + `strength`。`config.toml` 的 `v2_delay_s` 若還是 2.0 請改 1.0。
+
 ## 2026-12-07  T-35.b V2 預設延遲改 1 s  [~]
 - 做了什麼：`gen.v2_delay_s` 預設 2 → 1。實機 2 秒跟手太慢；1 秒仍走 GPU 執行緒，避免同步卡住。
 - 量測數字：無（設定值）。

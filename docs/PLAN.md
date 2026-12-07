@@ -202,10 +202,10 @@
 - 做什麼：D-06 主線（2026-12-06 人工核准）設為生成預設；manifest id 解析成鎖定版本的本地快照；NVIDIA 主機一鍵安裝（Windows / Linux）、環境檢查 `tools/doctor.py`、啟動器 `tools/run_booth.py`（supervisor 加 booth）；CUDA 測試改用核准的本地模型。
 - 驗收：`GenConfig` 預設全部是 manifest 中 `approved = true` 的 id；後端把 manifest id 換成 `models/hf/<id>`，未下載時錯誤訊息附上 `fetch_models.py --generation`；安裝依賴不含 insightface 等禁用套件；`run_booth.py` 以 Passthrough 測試可啟動並乾淨結束；`make check` 通過；`[CUDA][HUMAN]` 在 NVIDIA 主機上跑完 `setup_nvidia.ps1`，doctor 顯示 READY，且看到真實生成畫面。
 
-### [~] T-84 角色圖當 img2img 起點（鏡頭只提供 pose）
+### [x] T-84 角色圖當 img2img 起點（已撤回，見 D-35）
 - deps：T-40, T-52
-- 做什麼：SPEC 4.9 / D-33。主題 `generation.appearance = "character"` 時，生成器收到 cover 縮放後的 `character.png`，pose 控制圖仍來自鏡頭。預設 `camera` 行為不變。Canny 與 character 模式互斥。
-- 驗收：theme 缺角色圖或混用 canny 時驗證失敗並指出檔案與鍵；headless 測試中 `GenRequest.image` 是角色圖而非相機裁切，且仍有 pose 控制圖；既有示範主題維持 `camera`；`make check` 通過；`[CUDA][HUMAN]` 在 NVIDIA 主機用自創角色圖目視確認動作跟隨、長相跟角色。
+- 做什麼：原 SPEC 4.9 / D-33 已撤回。現場只走鏡頭 restyle；`appearance = "character"` 載入失敗；示範主題 `controls = []`；刪除 `character.png`。
+- 驗收：設 `appearance = "character"` 時 ThemeError 指出已移除；示範主題無 ControlNet；headless 生成起點是鏡頭畫面；`make check` 通過。
 
 ---
 

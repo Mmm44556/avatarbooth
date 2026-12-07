@@ -167,15 +167,10 @@ class Compositor:
         return self._empty
 
     def _full_gen_frame(self) -> bool:
-        """Show the whole generated image: full_frame themes, or character appearance.
-
-        ``person_on_plate`` cuts with the *camera* silhouette. A character.png init is
-        usually a different pose than the live person, so that cut punches a hole through
-        the generated head (D-33).
-        """
+        """Show the whole generated image (full_frame). person_on_plate uses the camera cutout."""
         theme = self.theme
         assert theme is not None
-        return theme.mode == "full_frame" or theme.appearance == "character"
+        return theme.mode == "full_frame"
 
     def person_layer(self, gen: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(graded person image, alpha) at generation resolution, mirrored if enabled."""

@@ -13,8 +13,8 @@ Schema (unknown keys and wrong types are errors; paths are relative to the theme
     guidance_scale = 1.0
     seed = 42
     steps = 2
-    appearance = "camera"                # | "character": init image is layout.character
-    controls = ["pose"]                  # control maps; weights via [[generation.controlnet]]
+    appearance = "camera"                # only camera restyle (D-35); "character" is rejected
+    controls = ["pose"]                  # SD1.5 ControlNet maps; V2 restyle ignores these
     [[generation.controlnet]]            # optional, overrides weight / model per kind
     kind = "pose"
     weight = 0.8
@@ -31,7 +31,6 @@ Schema (unknown keys and wrong types are errors; paths are relative to the theme
 
     [layout]
     background = "background.png"        # required in person_on_plate mode
-    character = "character.png"          # required when appearance = "character"
     overlay = "overlay.png"              # optional RGBA frame, drawn last
     preview = "preview.png"              # optional menu thumbnail
 
@@ -62,7 +61,7 @@ else:  # pragma: no cover
 
 BRAND_SAFE_NEGATIVE = "logo, text, watermark, brand, signature, sponsor, emblem, crest"
 MODES = ("person_on_plate", "full_frame")
-APPEARANCES = ("camera", "character")
+APPEARANCES = ("camera",)
 CONTROL_KINDS = ("pose", "canny", "depth")
 TEXT_SUFFIXES = (".toml", ".txt", ".md")
 
@@ -91,8 +90,6 @@ class Theme:
     background: np.ndarray | None  # (H, W, 3) uint8 RGB
     overlay: np.ndarray | None  # (H, W, 4) uint8 RGBA
     preview: np.ndarray | None
-    appearance: str = "camera"  # camera crop | character.png as img2img init (D-33)
-    character: np.ndarray | None = None  # (H, W, 3) uint8 RGB when appearance=character
     description: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -116,7 +113,7 @@ _SCHEMA: dict[str, Any] = {
         "lora": list,
     },
     "look": {"tint": list, "tint_strength": float, "feather_px": int, "rim_light": float},
-    "layout": {"background": str, "character": str, "overlay": str, "preview": str},
+    "layout": {"background": str, "overlay": str, "preview": str},
 }
 _REQUIRED = ("name", "generation.prompt")
 
@@ -250,6 +247,11 @@ def load_theme(
         raise ThemeError(f"{w}: mode must be one of {MODES}, got {mode!r}")
 
     appearance = gen.get("appearance", "camera")
+    if appearance == "character":
+        raise ThemeError(
+            f"{w}: generation.appearance 'character' is removed; "
+            "live restyle uses the camera (D-35)"
+        )
     if appearance not in APPEARANCES:
         raise ThemeError(
             f"{w}: generation.appearance must be one of {APPEARANCES}, got {appearance!r}"
@@ -258,11 +260,6 @@ def load_theme(
     for c in controls:
         if c not in CONTROL_KINDS:
             raise ThemeError(f"{w}: generation.controls: unknown kind {c!r} {CONTROL_KINDS}")
-    if appearance == "character" and "canny" in controls:
-        raise ThemeError(
-            f"{w}: generation.appearance 'character' cannot use canny "
-            "(canny copies the camera silhouette; use pose only)"
-        )
     cn_over: dict[str, ControlNetSpec] = {}
     for i, item in enumerate(gen.get("controlnet", [])):
         where = f"generation.controlnet[{i}]"
@@ -341,8 +338,6 @@ def load_theme(
         background=image("background", False, mode == "person_on_plate"),
         overlay=image("overlay", True, False),
         preview=image("preview", False, False),
-        appearance=appearance,
-        character=image("character", False, True) if appearance == "character" else None,
         description=data.get("description", ""),
     )
 

@@ -268,6 +268,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - **環境檢查**：`tools/doctor.py` 檢查 GPU、VRAM、StreamDiffusion commit、TensorRT、onnxruntime GPU、模型檔、相機、授權，每項都附修正指令。
 
 ## D-33 角色圖當外觀、鏡頭只提供動作（選配主題模式）
+**狀態：已由 D-35 撤回。**
 預設產品仍是 D-01 的鏡頭 img2img（把使用者畫成主題角色）。主題可設 `generation.appearance = "character"`：
 - **起點**：`layout.character`（預設 `character.png`）cover 縮放到生成解析度，取代鏡頭裁切。
 - **動作**：pose ControlNet 仍由 MediaPipe 骨架圖提供。相似度過濾已經比對 pose 圖，角色圖靜止時人一動仍會生成。
@@ -287,6 +288,13 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - **Restyle path（booth）**：`generator` 或 `server.generator` 為 `streamdiffusionv2`（或 `gen.restyle_path = true`）時，booth 不跑分割、不畫 ControlNet、不跑 DIS 時間穩定；進場只靠 pose。A/B 啟動時把 OMP/OpenCV/torch 執行緒上限設成 2。
 - **`theme.strength` → V2 `noise_scale`**（約 0.05–0.95）。
 - 主線產品預設仍是 `passthrough` / `streamdiffusion`。要跑 V2 必須明確選 generator。
+
+## D-35 撤回 D-33；現場只走鏡頭 restyle
+D-33 的 `appearance = "character"`（`character.png` + pose ControlNet 當 pose-transfer）已撤回。現場產品是 StreamDiffusionV2 鏡頭 v2v restyle（D-34）：相機畫面進生成器，主題只提供 prompt 與 `strength`。
+- 主題設 `generation.appearance = "character"` 時載入失敗。
+- 示範主題不帶 ControlNet；`controls = []`。SD1.5 後端與主題 schema 仍保留 ControlNet，給非 V2 路徑用。
+- 不刪 `streamdiffusion`（SD1.5）後端、Passthrough、Mac/CI 測試。
+- `themes/*/character.png` 不得進 git（真實球員／名人照片違反 D-05）。
 
 ---
 

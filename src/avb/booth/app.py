@@ -31,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-from avb.booth.compositor import Compositor, cover_resize
+from avb.booth.compositor import Compositor
 from avb.booth.conditioning import Conditioned, Conditioner
 from avb.booth.photo import Photo, PhotoStore
 from avb.booth.safety import SafetyGate
@@ -235,7 +235,6 @@ class BoothApp:
         self.watchdog_s = float(cfg.gen.watchdog_s)  # live: a request running longer = stalled
         self._next_probe = 0.0
         self.theme: Theme | None = None
-        self._char_init: np.ndarray | None = None  # cover-resized character.png cache
         self.theme_switches = 0
         self._theme_requests: collections.deque[int] = collections.deque()
         self.gen_healthy = True
@@ -275,7 +274,6 @@ class BoothApp:
         params = dataclasses.replace(theme.params, tint=None, tint_strength=0.0)
         self.gen.load_theme(params)
         self.compositor.set_theme(theme)
-        self._char_init = None
         if self.restyle_path:
             self.conditioner.controls = ()
         else:
@@ -311,23 +309,12 @@ class BoothApp:
     def idle_frame(self) -> np.ndarray:
         return self.compositor.compose_empty()
 
-    def _gen_init(self, cond: Conditioned) -> np.ndarray:
-        """img2img start image: camera crop, or the theme's character cover-fitted to gen size."""
-        assert self.theme is not None
-        if self.theme.appearance != "character" or self.theme.character is None:
-            return cond.image
-        h, w = cond.image.shape[:2]
-        cached = self._char_init
-        if cached is None or cached.shape[:2] != (h, w):
-            self._char_init = cover_resize(self.theme.character, w, h)
-        return self._char_init
-
     def _generate(self, cond: Conditioned, fid: int, ts: int) -> tuple[np.ndarray | None, dict]:
         assert self.theme is not None
         req = GenRequest(
             fid,
             ts,
-            self._gen_init(cond),
+            cond.image,
             cond.control,
             self.theme.id,
             self.theme.params.params_version,

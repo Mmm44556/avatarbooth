@@ -138,7 +138,7 @@ class Generator(Protocol):
 ### 4.6 StreamDiffusion 後端（`gen/streamdiffusion_backend.py`）
 - 使用 StreamDiffusion（Apache-2.0）或其維護中的分支（例如 Daydream 的分支，需確認授權並記錄）。以實際安裝版本的 API 為準。
 - 模式：img2img；1–4 個去噪步驟（t_index_list 可設定）；TensorRT 加速（首次建置引擎要快取到 `models/trt/`）。
-- 主題參數：`prompt`、`negative_prompt`、`strength`（img2img 變形強度，預設 0.4–0.6）、`guidance_scale`、`seed`（固定）、`lora`（路徑 + 權重）、`controlnets`（類型 + 權重）、`appearance`（`camera` 預設：起點是鏡頭裁切；`character`：起點是主題的 `character.png`，鏡頭只提供 pose，見 D-33）。
+- 主題參數：`prompt`、`negative_prompt`、`strength`（img2img 變形強度，預設 0.4–0.6）、`guidance_scale`、`seed`（固定）、`lora`（路徑 + 權重）、`controlnets`（類型 + 權重；V2 restyle 不使用）。img2img 起點一律是鏡頭裁切（D-35）。
 - 熱切換：prompt、strength、ControlNet 權重可即時改；LoRA 切換若需要重建，則在背景準備好再交換，期間沿用舊主題輸出。
 - 相似度過濾（stochastic similarity filter）：輸入與上一幀差異小時略過生成，沿用上一幀，降低 GPU 負擔與閃爍。
 - 錯誤處理：顯存不足 → 降解析度或步數重試 → 失敗則回報 `health` 異常，由主程序切換到「維護畫面」。
@@ -164,16 +164,13 @@ class Generator(Protocol):
 ```
 theme.toml        # 名稱、prompt、negative_prompt、strength、controls、lora、調色、版面
 background.png    # 背景圖（自創；可用生成模型事先產生，但不得含真實品牌）
-character.png     # 可選。`generation.appearance = "character"` 時必填：img2img 起點（自創角色）
 overlay.png       # 疊加框（含透明通道），例如記分板樣式的底框
 preview.png       # 選單縮圖
 ```
 - 兩種合成模式（主題設定）：
-  - `full_frame`：整張畫面都由生成模型產生（背景也是生成的）。
+  - `full_frame`：整張畫面都由生成模型產生（背景也是生成的）。示範主題用此模式。
   - `person_on_plate`：只取生成結果中的人像（用 `person_mask` 對應到生成座標），合成到 `background.png` 上；背景穩定、不閃爍。**預設此模式**。
-- 兩種生成外觀（主題 `generation.appearance`）：
-  - `camera`（預設）：img2img 起點是鏡頭裁切，生成「鏡頭裡的人穿主題服裝的版本」。
-  - `character`：img2img 起點是 `character.png`（cover 縮放到生成解析度）；pose ControlNet 仍來自鏡頭骨架。Canny 禁止（會把鏡頭輪廓貼回去）。合成時不使用鏡頭人像遮罩（避免頭被切掉）。角色圖必須是自創素材（D-05）。
+- 生成外觀：一律鏡頭 restyle（D-35）。img2img 起點是鏡頭畫面；主題只提供 prompt 與 strength。`generation.appearance = "character"` 已撤回，載入時會失敗。
 - 遮罩羽化、邊緣光（rim light）調整、整體調色（LUT 或簡單曲線），讓人和背景融合。
 - `overlay.png` 最後疊上。
 - 負面提示詞預設包含避免文字與標誌的詞（logo、text、watermark、brand 等），減少生成出看起來像真實品牌的標誌。

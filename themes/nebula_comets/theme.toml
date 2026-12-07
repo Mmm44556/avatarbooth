@@ -11,11 +11,7 @@ strength = 0.7
 guidance_scale = 1.0
 seed = 42
 steps = 2
-controls = ["pose"]
-
-[[generation.controlnet]]
-kind = "pose"
-weight = 0.8
+controls = []
 
 [look]
 tint = [70, 40, 160]
