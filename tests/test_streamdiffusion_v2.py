@@ -580,3 +580,39 @@ def test_v2_size_must_be_a_multiple_of_16() -> None:
     _check_v2_size(672, 384)
     with pytest.raises(GenerationError, match="multiples of 16.*try 512x896"):
         _check_v2_size(520, 900)
+
+
+def test_exposure_shift_is_not_a_new_scene() -> None:
+    """T-93: a moderate global brightness change (auto exposure) does not refresh."""
+    from avb.gen.streamdiffusion_v2 import _changed
+
+    rng = np.random.default_rng(0)
+    scene = rng.uniform(40, 200, (18, 32)).astype(np.float32)
+    assert _changed(scene + 30.0, scene) == 0.0
+    assert _changed(np.full((18, 32), 220, np.float32), np.zeros((18, 32), np.float32)) == 1.0
+    other = rng.uniform(40, 200, (18, 32)).astype(np.float32)
+    assert _changed(other, scene) > 0.5
+
+
+def test_sink_refresh_keeps_the_chunk_that_triggered_it() -> None:
+    """T-93: the decode that triggers the refresh is still shown (no freeze on the old one)."""
+
+    class Counting(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            self.chunks.append(frames.copy())
+            return np.stack([np.full(frames.shape[1:], len(self.chunks), np.uint8)] * 2)
+
+    g, pipe = _gen(Counting(chunk_size=2), refresh_changed=0.5, refresh_min_s=0.0)
+    try:
+        dark, bright = np.zeros((8, 8, 3), np.uint8), np.full((8, 8, 3), 220, np.uint8)
+        for i in range(3):
+            g.generate(_req(dark, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        for i in range(3, 9):  # 3 chunks of a different scene: the 3rd triggers a refresh
+            g.generate(_req(bright, i))
+            time.sleep(0.02)
+        _wait(lambda: g.health()["sink_refreshes"] == 1)
+        assert g.generate(_req(bright, 9)).image.mean() == 4  # the triggering chunk's decode
+        assert "last_sink_refresh_s_ago" in g.health()
+    finally:
+        g.close()

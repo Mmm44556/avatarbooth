@@ -251,7 +251,7 @@
 - 做什麼：uint8 經 pinned memory `non_blocking` 上傳後在 GPU 轉 bf16；整個 chunk 包在 `torch.inference_mode()`；GPU 執行緒改用 `Condition` 等新幀；V2 寬高必須是 16 的倍數。
 - 驗收：寬高不是 16 倍數時建構失敗並給出建議值；新幀進來時 GPU 執行緒立即被喚醒（假 pipeline 測試）；`[CUDA]` 實機每 chunk 時間不變差。
 
-### [ ] T-93 sink refresh 改良（M2、C9、D2）
+### [~] T-93 sink refresh 改良（M2、C9、D2）
 - deps：T-35
 - 做什麼：refresh 時保留剛解好的 chunk 輸出；場景變化判斷先扣掉縮圖平均亮度（自動曝光不誤觸發）；health 回報最後一次 refresh 時間。
 - 驗收：整體變亮的同一場景不觸發 refresh；觸發 refresh 的那個 chunk 仍會顯示；`[CUDA]` A/B `v2_refresh_changed = 0`。

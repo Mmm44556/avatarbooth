@@ -76,9 +76,15 @@ def _thumb(img: np.ndarray) -> np.ndarray:
     return cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
+EXPOSURE_COMP = 40.0  # gray levels of global brightness shift ignored (auto exposure)
+
+
 def _changed(a: np.ndarray, b: np.ndarray) -> float:
-    """Fraction of thumbnail pixels that differ by more than 24 gray levels."""
-    return float((np.abs(a - b) > 24.0).mean())
+    """Fraction of thumbnail pixels that differ by more than 24 gray levels, after taking
+    out a global brightness shift of up to EXPOSURE_COMP (T-93: the camera's auto exposure
+    or a person darkening the frame is not a new scene; a really different one still is)."""
+    shift = float(np.clip(a.mean() - b.mean(), -EXPOSURE_COMP, EXPOSURE_COMP))
+    return float((np.abs(a - b - shift) > 24.0).mean())
 
 
 def cuda_available() -> bool:
@@ -183,6 +189,7 @@ class StreamDiffusionV2Generator:
         self._last_out_t = time.monotonic()
         self._oom_until = 0.0  # GPU out of memory: no work until then (T-87)
         self._oom_msg: str | None = None
+        self._last_refresh_t: float | None = None
         self.stats = {"chunks_in": 0, "chunks_out": 0, "none_chunks": 0, "chunk_errors": 0}
         self.stats.update(dropped_in=0, stall_resets=0, shown=0, unshown=0, sink_refreshes=0)
         self.stats.update(oom_errors=0)
@@ -437,26 +444,36 @@ class StreamDiffusionV2Generator:
             self._warm = True
             if dt > 0:  # sustained input rate: frames consumed per second of GPU time
                 self._gpu_fps = 0.7 * self._gpu_fps + 0.3 * (len(chunk) / dt)
-            if self._watch_sink_locked(thumb):
-                return
+            refresh = self._watch_sink_locked(thumb)
             if video is None:
                 self.stats["none_chunks"] += 1
-                return
-            if video.ndim == 3:
-                video = video[None]
-            ids = self._pending_ids.popleft() if self._pending_ids else []
-            self.stats["last_chunk_out"] = len(video)
-            self.stats["unshown"] += len(self._out)
-            self._out.clear()  # newest decode wins: no queue of stale frames
-            for j, frame in enumerate(video):
-                fid = ids[round(j * (len(ids) - 1) / max(len(video) - 1, 1))] if ids else -1
-                self._out.append((fid, frame))
-            self.stats["chunks_out"] += 1
-            self._fed_since_out = 0
-            self._last_out_t = time.monotonic()
+            else:
+                self._publish_locked(video)
+            if refresh:
+                # re-prepare, but this decode is good: it stays queued for display (T-93)
+                out = list(self._out)
+                self.stats["sink_refreshes"] += 1
+                self._last_refresh_t = time.monotonic()
+                self._pending_theme = self.theme
+                self._reset_locked(keep_last=True)
+                self._out.extend(out)
+
+    def _publish_locked(self, video: np.ndarray) -> None:
+        if video.ndim == 3:
+            video = video[None]
+        ids = self._pending_ids.popleft() if self._pending_ids else []
+        self.stats["last_chunk_out"] = len(video)
+        self.stats["unshown"] += len(self._out)
+        self._out.clear()  # newest decode wins: no queue of stale frames
+        for j, frame in enumerate(video):
+            fid = ids[round(j * (len(ids) - 1) / max(len(video) - 1, 1))] if ids else -1
+            self._out.append((fid, frame))
+        self.stats["chunks_out"] += 1
+        self._fed_since_out = 0
+        self._last_out_t = time.monotonic()
 
     def _watch_sink_locked(self, thumb: np.ndarray) -> bool:
-        """Re-prepare when the scene has left the sink frames; True if a refresh started."""
+        """True when the scene has left the sink frames: the caller re-prepares."""
         if self._sink is None:
             self._sink, self._diverged = thumb, 0
             return False
@@ -464,12 +481,8 @@ class StreamDiffusionV2Generator:
         if thr <= 0:
             return False
         self._diverged = self._diverged + 1 if _changed(thumb, self._sink) > thr else 0
-        if self._diverged < 3 or time.monotonic() - self._prepared_t < self.cfg.refresh_min_s:
-            return False
-        self.stats["sink_refreshes"] += 1
-        self._pending_theme = self.theme
-        self._reset_locked(keep_last=True)
-        return True
+        settled = time.monotonic() - self._prepared_t >= self.cfg.refresh_min_s
+        return self._diverged >= 3 and settled
 
     def _report(self) -> str:
         """One console line for the operator: where the frame rate goes."""
@@ -540,6 +553,8 @@ class StreamDiffusionV2Generator:
         }
         if self._error:
             h["error"] = self._error
+        if self._last_refresh_t is not None:
+            h["last_sink_refresh_s_ago"] = round(time.monotonic() - self._last_refresh_t, 1)
         if self._oom_msg is not None:
             h["oom_retry_in_s"] = round(max(self._oom_until - time.monotonic(), 0.0), 1)
         return h

@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-93 sink refresh 改良  [~]
+- 做了什麼：觸發 sink refresh 的那個 chunk 的解碼不再丟掉，重新 prepare 期間照常顯示（原本會停在更舊的一張）。場景變化判斷先扣掉兩張縮圖的整體亮度差，上限 ±40 灰階（`EXPOSURE_COMP`）：自動曝光或人靠近造成的整體明暗變化不算新場景，真正不同的場景（例如整張由暗變亮 220 灰階）仍會觸發，T-35.b 的既有驗收不變。health 新增 `last_sink_refresh_s_ago`（觸發次數原本就有 `sink_refreshes`）。來源：總報告 M2、C9、D2。
+- 量測數字：Mac 單元測試通過。誤觸發率與定格時間 ⚠️ 尚未實測。
+- 問題與處理：「只看非人像區域」需要把遮罩傳進生成器，V2 伺服器拿不到 booth 的遮罩，這輪沒做。總報告 D2 的矛盾（上游 master 有自適應 sink，但 PROGRESS 實機觀察到只有 prepare 會清 sink）沒有在這裡解決：refresh 機制保留。
+- 下一輪注意事項：`[CUDA]` 先讀已安裝版本的上游原始碼確認 `adapt_sink_threshold` 是否生效，再 A/B `gen.v2_refresh_changed = 0` 與 0.25（看殘影與 `sink_refreshes`）。
+
 ## 2026-12-07  T-92 V2 GPU 前處理與等待  [~]
 - 做了什麼：`_LiveV2` 的輸入改成 uint8 從 pinned memory `non_blocking` 上傳（資料量是 float32 的 1/4），在 GPU 上轉 float、正規化到 [-1, 1] 再轉 bf16，數值與原本相同（先 float32 再 bf16）。`prepare` 與每個 chunk 包在 `torch.no_grad()`。GPU 執行緒不再每 3 ms 輪詢：`generate()` 湊滿一個 chunk、`load_theme`、`reset_stream`、暖機、`close` 都會喚醒它，閒置時最多等 50 ms。真實管線建立前檢查寬高是 16 的倍數，錯誤訊息附建議值。來源：總報告 M3、M9 前半。
 - 量測數字：Mac 單元測試通過（喚醒、尺寸檢查）。上傳與轉換在 CUDA 上 ⚠️ 尚未實測（這台 Mac 沒有 torch）。
