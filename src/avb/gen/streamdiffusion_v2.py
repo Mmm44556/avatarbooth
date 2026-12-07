@@ -116,6 +116,7 @@ class StreamDiffusionV2Generator:
         self._buf: list[np.ndarray] = []
         self._out: deque[np.ndarray] = deque()
         self._last: np.ndarray | None = None
+        self._playing = False  # after the delay buffer has started, keep draining on underrun
         self._warm = False  # first chunk uses 1 + chunk_size frames
         self._frames = 0
         self._last_latency_ms = 0.0
@@ -161,6 +162,7 @@ class StreamDiffusionV2Generator:
             self._buf.clear()
             self._out.clear()
             self._last = None
+            self._playing = False
             self._warm = False
             return
         with self._lock:
@@ -169,6 +171,7 @@ class StreamDiffusionV2Generator:
             self._buf.clear()
             self._out.clear()
             self._last = None
+            self._playing = False
             self._warm = False
             self._next_play = 0.0
 
@@ -237,11 +240,16 @@ class StreamDiffusionV2Generator:
         ctx = self._lock if self._worker is not None else nullcontext()
         with ctx:
             if hold > 0:
-                if now >= self._next_play and len(self._out) > hold:
+                # Start only after the delay buffer is full. After that, keep playing
+                # even if GPU underruns below ``hold`` — otherwise the character freezes.
+                ready = len(self._out) > hold or (self._playing and self._out)
+                if now >= self._next_play and ready:
                     self._last = self._out.popleft()
+                    self._playing = True
                     self._next_play = now + 1.0 / max(int(self.cfg.fps), 1)
             elif self._out:
                 self._last = self._out.popleft()
+                self._playing = True
             last = self._last
         if last is None:
             return _resize(camera, out_w, out_h)

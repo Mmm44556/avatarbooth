@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-35.b V2 延遲緩衝 underrun 會定住角色  [~]
+- 做了什麼：`delay_s>0` 時一旦開始播出，佇列低於 hold 仍繼續 pop。GPU 慢於 16 fps 時不再卡在第一張 restyle。
+- 量測數字：Mac fake pipeline（單 chunk 亮度遞增，hold 以下仍會換幀）。
+- 問題與處理：原本 `len(_out) > hold` 當硬下限，4090 上 512×896 產能低於播放速率就整段定格。
+- 下一輪注意事項：NVIDIA `git pull` 後只重開 A。
+
 ## 2026-12-07  T-35.b V2 播出延遲（GPU 執行緒）  [~]
 - 做了什麼：`gen.v2_delay_s` 預設 2 秒。>0 時獨立 GPU 執行緒消化 chunk，`generate()` 只進佇列並以 `delay_s × fps` 幀緩衝再播（約 16 fps 步進）。輸入過長丟最舊幀；輸出過長時 worker 背壓。`v2_delay_s = 0` 維持同步路徑。D-34 已補這條。
 - 量測數字：Mac 上 fake pipeline（慢 chunk 不擋 generate；hold 滿才出 restyle）。CUDA fps / 實機延遲待 NVIDIA。

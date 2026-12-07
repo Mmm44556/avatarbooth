@@ -227,6 +227,42 @@ def test_delay_holds_restyle_until_buffer_is_full() -> None:
         g.close()
 
 
+def test_delay_keeps_playing_when_queue_falls_below_hold() -> None:
+    """GPU slower than fps must still advance; a hard hold floor froze the character."""
+
+    class OneChunk(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            if self.chunks:
+                return None
+            self.chunks.append(frames.copy())
+            t = frames.shape[0]
+            return np.stack(
+                [np.full(frames.shape[1:], 40 * (i + 1), np.uint8) for i in range(t)],
+                axis=0,
+            )
+
+    pipe = OneChunk(chunk_size=2, width=8, height=8)
+    g = StreamDiffusionV2Generator(
+        _cfg(delay_s=0.2, fps=10),  # hold = 2
+        pipeline_factory=lambda _c: pipe,
+        require_cuda=False,
+    )
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(8):
+            g.generate(_req(src, i))
+            if g.health()["queued"] >= 3:
+                break
+        _wait_queued(g, 3)
+        first = g.generate(_req(src, 20)).image.mean()
+        assert 20 < first < 55  # ~40
+        time.sleep(0.12)
+        second = g.generate(_req(src, 21)).image.mean()
+        assert second > first + 10  # ~60; would stay ~40 if hold floor froze playback
+    finally:
+        g.close()
+
+
 def test_factory_passes_delay(tmp_path: Path, monkeypatch) -> None:
     ckpt = tmp_path / "wan"
     ckpt.mkdir()
