@@ -94,6 +94,49 @@ uv run --no-sync avb-server --supervise --generator streamdiffusion --bind tcp:/
 - `--supervise` 讓 server 以子程序執行，崩潰或 15 秒沒有回應（`--hang-s`）時自動重啟。
 - booth 端用 `--generator remote://<主機>:5555` 連線，`[gen] transport` 設成 `"jpeg"`。server 重啟期間畫面顯示「準備中」，恢復後自動回到待機（D-30）。
 
+## StreamDiffusionV2（實驗，T-35.b / D-34）
+
+**不要和 SD1.5 StreamDiffusion 裝在同一個環境。** V2 鎖 `diffusers==0.35.1`、`numpy==1.24.4`。正式機請另開一個目錄／venv，只跑 `avb-server --generator streamdiffusionv2`，booth 用 `remote://` 連過去。
+
+Linux + NVIDIA。單張 4090 上 1.3B 大約 512² 二十多 fps、480p 十多 fps（論文數字）。直式 512×896 未公布，顯存不夠就改 `gen.width/height`。
+
+```bash
+# 獨立環境（範例）
+uv venv --python 3.10 .venv-v2
+source .venv-v2/bin/activate   # Windows: .venv-v2\Scripts\activate
+uv pip install -e .
+uv pip install streamdiffusionv2
+# 權重（Wan 1.3B + V2 causal DMD）
+huggingface-cli download Wan-AI/Wan2.1-T2V-1.3B --local-dir models/streamdiffusionv2/Wan2.1-T2V-1.3B
+huggingface-cli download jerryfeng/StreamDiffusionV2 --include "wan_causal_dmd_v2v/*" --local-dir models/streamdiffusionv2
+curl -L https://github.com/madebyollin/taehv/raw/main/taew2_1.pth -o models/streamdiffusionv2/taew2_1.pth
+```
+
+`config.toml`：
+
+```toml
+[gen]
+timeout_ms = 8000
+watchdog_s = 30
+v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
+v2_mode = "single"
+v2_use_taehv = true
+v2_steps = 2
+```
+
+啟動（booth 仍可用原來的 `.venv`）：
+
+```powershell
+# 生成程序（V2 環境）
+uv run --no-sync avb-server --generator streamdiffusionv2 --bind tcp://127.0.0.1:5555 --config config.toml
+# booth
+uv run --no-sync python tools/run_booth.py --server-generator streamdiffusionv2
+```
+
+或同一個 launcher：`python tools/run_booth.py --server-generator streamdiffusionv2`（該 Python 必須已裝 V2）。
+
+CausVid 衍生權重**未核准商用**（D-22）。這條後端只給功能原型。
+
 ## 效能與穩定性量測
 - 全流程：`uv run --no-sync python tools/bench.py --stages pipeline --pipeline-generator remote://127.0.0.1:5555`（或 `streamdiffusion` 加上 `--gen-*` 參數），結果寫入 `reports/bench_pipeline.json`。
 - 長時間測試：`uv run --no-sync python tools/soak.py --minutes 240 --generator remote://127.0.0.1:5555`，結果寫入 `reports/soak.json`（T-81 實機 4 小時）。

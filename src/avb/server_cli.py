@@ -17,7 +17,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="avb-server",
         description="avatarbooth generation server (runs the Generator in its own process).",
     )
-    p.add_argument("--generator", help="passthrough | streamdiffusion (default: passthrough)")
+    p.add_argument(
+        "--generator",
+        help="passthrough | streamdiffusion | streamdiffusionv2 (default: passthrough)",
+    )
     p.add_argument("--bind", help="ZeroMQ bind address (default: tcp://127.0.0.1:5555)")
     p.add_argument("--trt", action="store_true", default=None, help="use TensorRT acceleration")
     p.add_argument(

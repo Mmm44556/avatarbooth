@@ -95,6 +95,11 @@ class GenConfig:
     controlnet_depth: str = ""
     watchdog_s: float = 5.0  # live: a generate call running longer marks the generator hung
     swap_mode: str = "background"  # theme rebuilds: "background" (swap when ready) | "blocking"
+    # StreamDiffusionV2 (T-35.b, prototype, D-34). Relative paths are under models_dir.
+    v2_checkpoint: str = "streamdiffusionv2/wan_causal_dmd_v2v"
+    v2_mode: str = "single"  # "single" | "single-wo"
+    v2_use_taehv: bool = True
+    v2_steps: int = 2
 
 
 @dataclass
@@ -190,6 +195,10 @@ class AppConfig:
             raise ConfigError(f"gen.acceleration invalid: {self.gen.acceleration!r}")
         if self.gen.swap_mode not in ("background", "blocking"):
             raise ConfigError(f"gen.swap_mode invalid: {self.gen.swap_mode!r}")
+        if self.gen.v2_mode not in ("single", "single-wo"):
+            raise ConfigError(f"gen.v2_mode must be single|single-wo, got {self.gen.v2_mode!r}")
+        if self.gen.v2_steps < 1 or self.gen.v2_steps > 4:
+            raise ConfigError("gen.v2_steps must be in 1..4")
         if self.gen.transport not in ("jpeg", "raw", "shm"):
             raise ConfigError(f"gen.transport must be raw/jpeg/shm, got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):

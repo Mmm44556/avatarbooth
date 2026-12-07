@@ -209,10 +209,10 @@ CONSENT --拒絕或 8 s 無回應--> LIVE
 
 ### 4.15 CLI
 ```
-avb --source 0|video.mp4 --theme <id> [--generator passthrough|streamdiffusion|remote://host:port]
+avb --source 0|video.mp4 --theme <id> [--generator passthrough|streamdiffusion|streamdiffusionv2|remote://host:port]
     [--output window|spout|syphon|ndi|file:out.mp4] [--headless] [--sync] [--no-mirror]
     [--config config.toml] [--hud]
-avb-server --generator streamdiffusion --bind tcp://0.0.0.0:5555 [--trt]
+avb-server --generator streamdiffusion|streamdiffusionv2 --bind tcp://0.0.0.0:5555 [--trt]
 ```
 鍵盤：←/→ 換主題、P 拍照、H 顯示 HUD（各階段耗時、fps、延遲、顯存、人數）、F 全螢幕、Q 離開。
 

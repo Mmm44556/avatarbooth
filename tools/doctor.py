@@ -129,6 +129,28 @@ def check_streamdiffusion(need: bool) -> Check:
     return Check("StreamDiffusion", True, need, detail)
 
 
+def check_streamdiffusionv2(need: bool, checkpoint: str) -> Check:
+    if not _has("streamdiffusionv2"):
+        return Check(
+            "StreamDiffusionV2",
+            False,
+            need,
+            "not installed",
+            "see docs/CUDA_SETUP.md (StreamDiffusionV2 section); separate env from SD1.5",
+        )
+    ckpt = Path(checkpoint)
+    if not ckpt.is_dir():
+        return Check(
+            "StreamDiffusionV2 checkpoint",
+            False,
+            need,
+            f"missing {ckpt}",
+            "huggingface-cli download jerryfeng/StreamDiffusionV2 "
+            "--include 'wan_causal_dmd_v2v/*' --local-dir models/streamdiffusionv2",
+        )
+    return Check("StreamDiffusionV2", True, need, str(ckpt))
+
+
 def check_tensorrt(need: bool) -> Check:
     if _has("tensorrt"):
         import tensorrt
@@ -267,6 +289,8 @@ def run(config: str | None, generator: str | None, camera: int | None) -> dict[s
     cfg = load_config(config, over)
     gen = cfg.generator
     local_gen = gen == "streamdiffusion"
+    local_v2 = gen == "streamdiffusionv2"
+    gpu = local_gen or local_v2
     checks: list[Check] = [
         Check(
             "python",
@@ -282,15 +306,20 @@ def run(config: str | None, generator: str | None, camera: int | None) -> dict[s
             f"acceleration={cfg.gen.acceleration}",
         ),
     ]
-    checks += check_gpu(local_gen)
+    checks += check_gpu(gpu)
     if local_gen or _has("torch"):
         checks.append(check_streamdiffusion(local_gen))
         if cfg.gen.acceleration == "tensorrt":
             checks.append(check_tensorrt(local_gen))
+    if local_v2:
+        ckpt = cfg.gen.v2_checkpoint
+        if not Path(ckpt).is_absolute():
+            ckpt = str(Path(cfg.models_dir) / ckpt)
+        checks.append(check_streamdiffusionv2(True, ckpt))
     safety_on = cfg.safety.checker == "onnx" or (
         cfg.safety.checker == "auto" and gen != "passthrough"
     )
-    checks.append(check_onnx_gpu(gpu_host=local_gen))
+    checks.append(check_onnx_gpu(gpu_host=gpu))
     checks += check_models(cfg, generation=local_gen, safety=safety_on)
     if camera is not None:
         checks.append(check_camera(camera))
@@ -302,7 +331,10 @@ def run(config: str | None, generator: str | None, camera: int | None) -> dict[s
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--config", help="config.toml (default: config.toml if present)")
-    ap.add_argument("--generator", help="passthrough | streamdiffusion | remote://host:port")
+    ap.add_argument(
+        "--generator",
+        help="passthrough | streamdiffusion | streamdiffusionv2 | remote://host:port",
+    )
     ap.add_argument("--camera", type=int, help="also try to open this camera index")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

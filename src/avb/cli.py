@@ -21,7 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--theme", help="theme id (folder name under themes/)")
     p.add_argument(
         "--generator",
-        help="passthrough | streamdiffusion | remote://host:port (default: passthrough)",
+        help="passthrough | streamdiffusion | streamdiffusionv2 | remote://host:port",
     )
     p.add_argument("--output", help="window | spout | syphon | ndi | file:out.mp4")
     p.add_argument("--headless", action="store_true", default=None, help="no window / UI")

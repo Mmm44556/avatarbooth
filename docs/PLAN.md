@@ -100,7 +100,7 @@
 - 驗收：`[CUDA]` 比較報告寫入 PROGRESS；由人工決定是否切換。
 - 拆分（2026-12-06）：
   - [x] T-35.a 授權確認與整合評估（D-22）
-  - [!] T-35.b 轉接器與比較報告。deps：T-35.a、T-42（flicker / warp_error）。BLOCKED：授權待人工決定（見 PROGRESS「待人工決定」），另需 CUDA（Linux）主機
+  - [~] T-35.b 轉接器與比較報告。deps：T-35.a、T-42。原型轉接器已接（D-34）；flicker / fps 比較仍待 `[CUDA]`。商用授權仍見 D-22。
 
 ## M4 合成與主題
 

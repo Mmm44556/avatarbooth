@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-35.b StreamDiffusionV2 轉接器  [~]
+- 做了什麼：`StreamDiffusionV2Generator`（`src/avb/gen/streamdiffusion_v2.py`）。booth 仍是逐幀；V2 以 chunk 跑，未滿 chunk 沿用上一張解碼。`create_generator("streamdiffusionv2")`，不包相似度過濾。`theme.strength` 對到 `noise_scale`。pose ControlNet 不送進 V2。D-34：僅內部原型，CausVid 商用疑慮仍在。
+- 量測數字：Mac 上 fake pipeline 單元測試。CUDA fps / flicker 待 NVIDIA（Linux）裝獨立 venv 後量。
+- 問題與處理：V2 與 SD1.5 extra 的 numpy/diffusers 衝突，不進 `uv.lock`。第一個 chunk 有數幀延遲。官方解析度是 512² / 832×480，直式 512×896 可能 OOM。
+- 下一輪注意事項：NVIDIA 上照 `docs/CUDA_SETUP.md` 的 V2 節裝權重，`run_booth.py --server-generator streamdiffusionv2 -- --hud`。把 fps、延遲、臉是否可辨寫回 PROGRESS。
+
 ## 2026-12-07  T-84 角色圖當 img2img 起點  [ ]
 - 做了什麼：主題 `generation.appearance = "character"`（D-33）。`BoothApp._gen_init` 把 `character.png` cover 縮放到生成解析度當 `GenRequest.image`；Conditioning 的鏡頭裁切仍給 pose／遮罩／時間穩定。Canny 與 character 互斥。示範主題維持 camera。
 - 量測數字：Mac 上 `ruff` + `check_licenses` 通過；`pytest -m "not slow"` 373 passed（`test_bench_pipeline` 因本機沒下載 MediaPipe 權重失敗，與本任務無關）。CUDA 目視待 NVIDIA。
@@ -30,7 +36,7 @@
 - T-81 記憶體量法：驗收的「記憶體成長」改用實際佔用量（macOS phys_footprint）判定，不用 RSS，理由見 T-81 紀錄與 D-30。若仍要求用 RSS 計算，Mac 上幾乎不可能達標（freed 頁面不會立刻從 RSS 扣除），只能在 Linux / Windows 實機量。
 - NVIDIA 主機上 cuda-python、TensorRT 的授權條款（D-20、D-32），以及在場地使用條款中寫入 OpenRAIL 使用限制（D-06 前提 2）。
 - D-09 拍照分享方式
-- **StreamDiffusionV2（T-35.b）**：程式與權重都標 Apache-2.0，但核心的 Causal DiT 衍生自 CausVid（CC-BY-NC-SA 4.0，非商用），無法確認是否有沿用其程式碼。請法務判斷可否商用；可以的話 T-35.b 才繼續（D-22）。
+- **StreamDiffusionV2 商用**：T-35.b 原型已接（D-34），法務仍需對 CausVid CC-BY-NC-SA 拍板後才能上正式現場。
 - T-33「切換 ≤ 1 s」：只改 prompt、強度、權重時是熱更新，很快。換 LoRA 或 ControlNet 組合要重建管線，實機預計要數秒，期間舊主題照常輸出。若要求新主題 1 s 內生效，可以把常用主題預先載入顯存（會佔更多 VRAM）。請決定驗收以「輸出不中斷」或「新主題生效」計。
 
 ## 待人工確認（[HUMAN]）

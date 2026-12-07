@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from avb.gen.base import Generator
@@ -19,7 +20,14 @@ def create_generator(spec: str, gen_cfg: Any = None, models_dir: str = "models")
         from avb.gen.degrade import DegradingGenerator
 
         gen = DegradingGenerator(gen)  # out of VRAM: step down quality instead of failing
-    if gen_cfg is not None and gen_cfg.similarity_filter and not spec.startswith("remote://"):
+    # V2 is a temporal stream: skipping frames would desync the KV cache (D-34)
+    wrap = (
+        gen_cfg is not None
+        and gen_cfg.similarity_filter
+        and not spec.startswith("remote://")
+        and spec != "streamdiffusionv2"
+    )
+    if wrap:
         from avb.gen.similarity import SimilarityFilteredGenerator
 
         return SimilarityFilteredGenerator(
@@ -29,7 +37,7 @@ def create_generator(spec: str, gen_cfg: Any = None, models_dir: str = "models")
 
 
 def _create_backend(spec: str, gen_cfg: Any = None, models_dir: str = "models") -> Generator:
-    """``passthrough`` | ``streamdiffusion`` | ``remote://host:port``.
+    """``passthrough`` | ``streamdiffusion`` | ``streamdiffusionv2`` | ``remote://host:port``.
 
     Backends other than passthrough are imported lazily (CUDA libs never at import time).
     """
@@ -61,6 +69,24 @@ def _create_backend(spec: str, gen_cfg: Any = None, models_dir: str = "models") 
                 models_dir=str(models_dir),
             )
         )
+    if spec == "streamdiffusionv2":
+        from avb.gen.streamdiffusion_v2 import StreamDiffusionV2Generator, V2BackendConfig
+
+        if gen_cfg is None:
+            raise ValueError("streamdiffusionv2 needs a GenConfig (gen.v2_checkpoint etc.)")
+        ckpt = gen_cfg.v2_checkpoint
+        if not Path(ckpt).is_absolute():
+            ckpt = str(Path(models_dir) / ckpt)
+        return StreamDiffusionV2Generator(
+            V2BackendConfig(
+                checkpoint_folder=ckpt,
+                width=gen_cfg.width,
+                height=gen_cfg.height,
+                mode=gen_cfg.v2_mode,
+                steps=gen_cfg.v2_steps,
+                use_taehv=gen_cfg.v2_use_taehv,
+            )
+        )
     if spec.startswith("remote://"):
         from avb.gen.remote import RemoteGenerator
 
@@ -73,7 +99,10 @@ def _create_backend(spec: str, gen_cfg: Any = None, models_dir: str = "models") 
             transport=gen_cfg.transport,
             jpeg_quality=gen_cfg.jpeg_quality,
         )
-    raise ValueError(f"unknown generator {spec!r} (passthrough | streamdiffusion | remote://...)")
+    raise ValueError(
+        f"unknown generator {spec!r} "
+        "(passthrough | streamdiffusion | streamdiffusionv2 | remote://...)"
+    )
 
 
 def engine_dir(gen_cfg: Any, root: str = "models/trt") -> str:

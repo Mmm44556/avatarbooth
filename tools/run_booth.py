@@ -34,7 +34,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--config", help="config.toml (default: config.toml if present)")
     ap.add_argument("--port", type=int, default=5555)
-    ap.add_argument("--server-generator", default="streamdiffusion")
+    ap.add_argument(
+        "--server-generator",
+        default="streamdiffusion",
+        help="passthrough | streamdiffusion | streamdiffusionv2",
+    )
     ap.add_argument("--startup-timeout-s", type=float, default=1800.0)
     ap.add_argument("--hang-s", type=float, default=15.0)
     a = ap.parse_args(argv)

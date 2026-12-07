@@ -277,6 +277,15 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - **合成**：`appearance = "character"` 時不要用鏡頭人像遮罩去剪生成圖（角色姿態和鏡頭的人對不齊，頭會被挖掉）。整張生成結果上屏，等同 `full_frame`。
 - 時間穩定與安全擋下時仍用**鏡頭裁切**（光流與 fallback），不用角色圖。
 
+## D-34 StreamDiffusionV2 原型後端（T-35.b）
+人工要求先把「整段即時重畫」做起來，商用授權暫擱。因此 T-35.b 解除 BLOCKED，**僅限內部原型**，正式販售前仍要法務對 D-22 的 CausVid CC-BY-NC-SA 疑慮拍板。
+- **後端**：`avb --generator streamdiffusionv2`。逐幀進、chunk 出（V2 一次處理 `4 * num_frame_per_block` 幀）；不夠一個 chunk 時沿用上一張解碼結果。
+- **不包相似度過濾**：跳幀會弄亂 KV cache。
+- **不進 `uv.lock`**：與 SD1.5 StreamDiffusion 的 numpy / diffusers 版本衝突。生成程序獨立安裝（`docs/CUDA_SETUP.md`）。
+- **Pose ControlNet 不送進 V2**：模型是影片 v2v，只吃鏡頭畫面和 prompt。主題切換 = `prepare(prompt)`。
+- **`theme.strength` → V2 `noise_scale`**（約 0.05–0.95）。
+- 主線產品預設仍是 `passthrough` / `streamdiffusion`。要跑 V2 必須明確選 generator。
+
 ---
 
 ## 授權表
