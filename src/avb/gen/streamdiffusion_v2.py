@@ -69,6 +69,9 @@ class V2BackendConfig:
     # out of GPU memory: report GenerationOOM and pause this long before re-preparing,
     # instead of a stall reset every stall_s (T-87)
     oom_retry_s: float = 30.0
+    # spread a chunk's frames over the time until the next chunk instead of showing them
+    # on consecutive calls (smoother, at most one chunk later). Off = show at once (T-94)
+    pace: bool = False
 
 
 def _thumb(img: np.ndarray) -> np.ndarray:
@@ -190,6 +193,9 @@ class StreamDiffusionV2Generator:
         self._oom_until = 0.0  # GPU out of memory: no work until then (T-87)
         self._oom_msg: str | None = None
         self._last_refresh_t: float | None = None
+        self._publish_t: float | None = None  # when the last chunk was decoded
+        self._frame_interval = 1.0 / max(cfg.fps, 1)  # pace: time per decoded frame
+        self._next_pop = 0.0
         self.stats = {"chunks_in": 0, "chunks_out": 0, "none_chunks": 0, "chunk_errors": 0}
         self.stats.update(dropped_in=0, stall_resets=0, shown=0, unshown=0, sink_refreshes=0)
         self.stats.update(oom_errors=0)
@@ -284,9 +290,12 @@ class StreamDiffusionV2Generator:
                     self.stats["dropped_in"] += extra
                 if len(self._buf) >= self._need():
                     self._wake.set()
-            if self._out:
+            now = time.monotonic()
+            due = not self.cfg.pace or self._last is None or now >= self._next_pop
+            if self._out and due:
                 self._last_id, self._last = self._out.popleft()
                 self.stats["shown"] += 1
+                self._next_pop = now + self._frame_interval
             last, last_id = self._last, self._last_id
         latency = (time.perf_counter() - t0) * 1000.0
         self._frames += 1
@@ -470,7 +479,11 @@ class StreamDiffusionV2Generator:
             self._out.append((fid, frame))
         self.stats["chunks_out"] += 1
         self._fed_since_out = 0
-        self._last_out_t = time.monotonic()
+        now = self._last_out_t = time.monotonic()
+        if self._publish_t is not None:  # chunk cadence / frames: the pace interval
+            gap = min(max((now - self._publish_t) / len(video), 0.005), 0.25)
+            self._frame_interval = 0.7 * self._frame_interval + 0.3 * gap
+        self._publish_t = now
 
     def _watch_sink_locked(self, thumb: np.ndarray) -> bool:
         """True when the scene has left the sink frames: the caller re-prepares."""

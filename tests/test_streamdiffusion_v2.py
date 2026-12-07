@@ -616,3 +616,28 @@ def test_sink_refresh_keeps_the_chunk_that_triggered_it() -> None:
         assert "last_sink_refresh_s_ago" in g.health()
     finally:
         g.close()
+
+
+@pytest.mark.parametrize("pace", [False, True])
+def test_pace_spreads_a_chunk_over_the_chunk_interval(pace: bool) -> None:
+    """T-94: paced, a chunk's frames are not popped on back-to-back calls."""
+
+    class Four(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            self.chunks.append(frames.copy())
+            n = len(self.chunks)
+            return np.stack([np.full(frames.shape[1:], 10 * n + i, np.uint8) for i in range(4)])
+
+    g, _pipe = _gen(Four(chunk_size=2), pace=pace, fps=4)  # 250 ms per frame at first
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(3):
+            g.generate(_req(src, i, fps=4))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        shown = [int(g.generate(_req(src, 3 + k, fps=1000)).image.mean()) for k in range(4)]
+        if pace:
+            assert shown == [10, 10, 10, 10]  # next frame only after the interval
+        else:
+            assert shown == [10, 11, 12, 13]  # back to back
+    finally:
+        g.close()

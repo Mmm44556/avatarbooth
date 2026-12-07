@@ -31,6 +31,7 @@ acceleration = "xformers"    # stay on xformers until TRT import stubs land; do 
 # v2_refresh_changed = 0.25 # scene left the V2 sink frames -> re-prepare (0 = never)
 # v2_stall_s = 3.0         # no output this long although fed -> error + stream reset
 # v2_oom_retry_s = 30.0    # out of GPU memory: maintenance screen, retry after this long
+# v2_pace = false          # true: spread each chunk evenly (smoother, up to 1 chunk later)
 
 [display]
 width = 1920                 # content; match the screen's aspect or the window letterboxes.

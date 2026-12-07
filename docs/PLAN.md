@@ -256,7 +256,7 @@
 - 做什麼：refresh 時保留剛解好的 chunk 輸出；場景變化判斷先扣掉縮圖平均亮度（自動曝光不誤觸發）；health 回報最後一次 refresh 時間。
 - 驗收：整體變亮的同一場景不觸發 refresh；觸發 refresh 的那個 chunk 仍會顯示；`[CUDA]` A/B `v2_refresh_changed = 0`。
 
-### [ ] T-94 V2 輸出節奏開關（M1、D1）
+### [~] T-94 V2 輸出節奏開關（M1、D1）
 - deps：T-35
 - 做什麼：`gen.v2_pace`（預設 false，維持「新解碼立即顯示」）：開啟時一個 chunk 的幀平均分配在 GPU 的 chunk 間隔內，最多多一個 chunk 的延遲。
 - 驗收：開啟時同一 chunk 的幀不會在一個間隔內連續 pop；關閉時行為與現在相同；`[HUMAN][CUDA]` A/B 目視決定預設。

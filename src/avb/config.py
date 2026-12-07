@@ -126,6 +126,9 @@ class GenConfig:
     v2_refresh_changed: float = 0.25
     v2_refresh_min_s: float = 4.0
     v2_oom_retry_s: float = 30.0  # out of GPU memory: report it, retry after this long
+    # true: spread each chunk's frames evenly until the next chunk (smoother, up to one
+    # chunk later); false: show a decode at once (A/B pending, D-36)
+    v2_pace: bool = False
     # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
     # Also auto-on when generator or server.generator is streamdiffusionv2.
     restyle_path: bool = False
