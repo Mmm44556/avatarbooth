@@ -111,6 +111,18 @@ def test_no_people_uses_whole_frame() -> None:
     assert (c.crop.cx, c.crop.cy, c.crop.w, c.crop.h) == (320, 180, 360, 360)
 
 
+def test_follow_people_off_keeps_the_whole_frame() -> None:
+    """V2 restyle: a close person must not zoom the view (fixed camera, no pan/zoom)."""
+    rgb = np.zeros((360, 640, 3), np.uint8)
+    near = [_person(1, (280, 60, 360, 160))]  # head and shoulders close to the camera
+    zoom = Conditioner(672, 384, controls=())(rgb, _vision(0, 0, near, 360, 640))
+    fixed = Conditioner(672, 384, controls=(), follow_people=False)(
+        rgb, _vision(0, 0, near, 360, 640)
+    )
+    assert zoom.crop.w < 300
+    assert (fixed.crop.cx, fixed.crop.cy) == (320, 180) and fixed.crop.w == pytest.approx(630)
+
+
 # ---------------------------------------------------------------------- skeleton
 
 

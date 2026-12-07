@@ -62,6 +62,10 @@ class GestureConfig:
 
 @dataclass
 class ConditioningConfig:
+    # "auto": zoom the generation crop onto the people, except on the V2 restyle path
+    # (a moving virtual camera reads as scene motion there and adds ghosting);
+    # "on" / "off" force it. Off = the whole camera frame at the generation aspect.
+    follow_people: str = "auto"
     margin: float = 0.15  # crop margin around the people, fraction of their box
     crop_omega: float = 6.0  # crop spring stiffness (rad/s); higher = follows faster
     landmark_alpha: float = 0.5  # pose-map landmark EMA weight of the newest frame
@@ -208,6 +212,8 @@ class AppConfig:
             raise ConfigError("gen.v2_fps must be in 1..60")
         if not 0.1 <= self.gen.v2_stall_s <= 60.0:
             raise ConfigError("gen.v2_stall_s must be in 0.1..60")
+        if self.conditioning.follow_people not in ("auto", "on", "off"):
+            raise ConfigError("conditioning.follow_people must be auto/on/off")
         if self.gen.transport not in ("jpeg", "raw", "shm"):
             raise ConfigError(f"gen.transport must be raw/jpeg/shm, got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):

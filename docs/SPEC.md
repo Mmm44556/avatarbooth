@@ -115,6 +115,7 @@ class GenResult:
 
 ### 4.4 Conditioning（`booth/conditioning.py`）
 - 生成輸入裁切：依所有人的 bbox 聯集加邊界，裁切成生成解析度的長寬比；無人時用整個畫面。裁切框做時間平滑，避免畫面晃動。
+- `conditioning.follow_people`（auto/on/off）：auto 在 V2 restyle 路徑關閉，固定用整個相機畫面（影片模型會把虛擬攝影機的平移縮放當成場景運動，加重殘影；人靠近時也會放得很大）。
 - 控制圖（依主題 `controls` 設定，可多個）：
   - `pose`：把 MediaPipe 33 點畫成 OpenPose 風格骨架圖（ControlNet openpose 用）。
   - `canny`：OpenCV Canny，閾值可設定，只取人像遮罩內。

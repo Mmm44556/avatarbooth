@@ -230,6 +230,8 @@ class BoothApp:
             canny_low=c.canny_low,
             canny_high=c.canny_high,
             landmark_alpha=c.landmark_alpha,
+            follow_people=c.follow_people == "on"
+            or (c.follow_people == "auto" and not self.restyle_path),
         )
         self.stabilizer = TemporalStabilizer(enabled=not self.restyle_path)
         self.compositor = Compositor(cw, ch, mirror=cfg.mirror, upscale=Upscaler())

@@ -251,6 +251,7 @@ class Conditioner:
         canny_high: int = 200,
         landmark_alpha: float = 0.5,
         depth: DepthEstimator | None = None,
+        follow_people: bool = True,
     ) -> None:
         unknown = set(controls) - set(CONTROL_KINDS)
         if unknown:
@@ -265,6 +266,8 @@ class Conditioner:
         self.crop_smoother = CropSmoother(crop_omega)
         self.landmarks = LandmarkSmoother(landmark_alpha)
         self.depth = depth
+        # False: fixed whole-frame view (video models see camera motion as scene motion)
+        self.follow_people = follow_people
 
     def reset(self) -> None:
         self.crop_smoother.reset()
@@ -273,7 +276,8 @@ class Conditioner:
     def __call__(self, rgb: np.ndarray, vision: VisionResult) -> Conditioned:
         fh, fw = rgb.shape[:2]
         live = [p for p in vision.persons if p.missed_frames == 0]
-        tgt = target_crop(vision.persons, fw, fh, self.aspect, self.margin)
+        people = vision.persons if self.follow_people else []
+        tgt = target_crop(people, fw, fh, self.aspect, self.margin)
         cx, cy, w = self.crop_smoother(tgt, vision.timestamp_ms)
         box = fit_crop(cx, cy, w, fw, fh, self.aspect)
 
