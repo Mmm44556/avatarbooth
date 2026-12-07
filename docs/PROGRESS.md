@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-97 CPU 執行緒上限可設定  [x]
+- 做了什麼：`cpu_threads`（booth）與 `server.cpu_threads`（生成伺服器），預設都是 2，維持 D-34 的現狀；設 0 就不限制（例如 booth 單獨在一台機器）。`limit_cpu_threads` 的 torch interop 寫法簡化成固定 1。來源：總報告 M13、D9。
+- 量測數字：Mac 單元測試通過。效能影響 ⚠️ 尚未實測。
+- 問題與處理：效能分析擔心環境變數在 numpy／cv2 import 之後才設定；實際檢查兩個 CLI 在呼叫 `limit_cpu_threads` 前都還沒 import numpy／cv2，順序是對的，只在 docstring 註明。
+- 下一輪注意事項：`[CUDA]` 同機跑 booth＋V2 時 A/B `cpu_threads = 0/2/4`，看 booth 的 composite／output 階段與 V2 chunk 時間。
+
 ## 2026-12-07  T-96 資源釋放與 SD1.5 熱更新競態  [x]
 - 做了什麼：`BoothApp.close()` 對每個物件個別保護，一個 close 丟例外時其他仍會關閉並印出錯誤。`from_config` 用 `ExitStack`：建構中途失敗（例如沒有顯示器、模型缺檔）時，已開啟的 safety、相機（自己開的才關）、分割器、vision、生成器、輸出、分享伺服器都會被關掉。SD1.5 後端新增 `_run_lock`：熱更新 `update_stream_params`、`img2img` 與舊管線釋放互斥，主執行緒換主題不會在一幀推理中途改參數。V2 `close()` 等 GPU 執行緒最多 30 s，仍在跑 chunk 時不釋放管線（避免在使用中釋放造成程序崩潰）。來源：總報告 M12。
 - 量測數字：Mac 單元測試通過。

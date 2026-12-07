@@ -197,6 +197,8 @@ class ServerConfig:
     # --supervise: a child that is not READY after this long is restarted. Covers the V2
     # model load (up to 600 s) + warm-up (up to 120 s) + margin (T-87)
     startup_s: float = 900.0
+    # CPU thread pools of the server process (BLAS / OpenCV / torch); 0 = no limit
+    cpu_threads: int = 2
 
 
 @dataclass
@@ -211,6 +213,9 @@ class AppConfig:
     hud: bool = False
     themes_dir: str = "themes"
     models_dir: str = "models"
+    # CPU thread pools of the booth process; 2 keeps booth + a V2 server on one machine
+    # from filling every core (D-34). 0 = no limit (booth on its own machine) (T-97)
+    cpu_threads: int = 2
     camera: CameraConfig = field(default_factory=CameraConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     gestures: GestureConfig = field(default_factory=GestureConfig)
@@ -248,6 +253,8 @@ class AppConfig:
             raise ConfigError("gen.v2_stall_s must be in 0.1..60")
         if not 1.0 <= self.gen.v2_oom_retry_s <= 600.0:
             raise ConfigError("gen.v2_oom_retry_s must be in 1..600")
+        if self.cpu_threads < 0 or self.server.cpu_threads < 0:
+            raise ConfigError("cpu_threads must be >= 0 (0 = no limit)")
         if self.server.startup_s < 30.0:
             raise ConfigError("server.startup_s must be >= 30")
         if self.cutout.mask not in ("generated", "camera"):

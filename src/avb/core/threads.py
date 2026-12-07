@@ -7,7 +7,8 @@ import os
 
 def limit_cpu_threads(n: int = 2) -> None:
     """Bound intra-op thread pools. Safe to call more than once; does not lower an
-    already-set ``OMP_NUM_THREADS`` (the user may have pinned tighter)."""
+    already-set ``OMP_NUM_THREADS`` (the user may have pinned tighter). Call it before
+    numpy / cv2 are imported (the CLIs do): BLAS reads the variables at import."""
     n = max(1, int(n))
     for key in (
         "OMP_NUM_THREADS",
@@ -26,6 +27,6 @@ def limit_cpu_threads(n: int = 2) -> None:
         import torch
 
         torch.set_num_threads(n)
-        torch.set_num_interop_threads(min(n, 1) if n == 1 else 1)
+        torch.set_num_interop_threads(1)
     except Exception:  # noqa: BLE001 - booth venv may not have torch
         pass

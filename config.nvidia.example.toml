@@ -5,6 +5,7 @@
 source = "0"
 theme = "nebula_comets"
 output = "window"
+# cpu_threads = 2          # booth CPU pools; 0 = no limit (booth alone on the machine)
 
 [camera]
 width = 1280

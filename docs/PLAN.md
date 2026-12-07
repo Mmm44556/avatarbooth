@@ -271,7 +271,7 @@
 - 做什麼：`BoothApp.close()` 個別保護每個物件；`from_config` 中途失敗時釋放已建立的資源；SD1.5 `load_theme` 熱更新與 `generate` 用同一把鎖。
 - 驗收：其中一個 close 丟例外時其他仍被關閉；建構中途失敗時已開的資源被關閉。
 
-### [ ] T-97 CPU 執行緒上限可設定（M13、D9）
+### [x] T-97 CPU 執行緒上限可設定（M13、D9）
 - deps：T-52
 - 做什麼：`runtime.cpu_threads`（booth 與 server 各自，0 = 不限制），預設值維持現狀；在 numpy／cv2 import 前設定環境變數。
 - 驗收：設定 0 時不呼叫 `limit_cpu_threads`；設定 n 時環境變數為 n。

@@ -46,6 +46,7 @@ def test_server_flags(capsys: pytest.CaptureFixture[str]) -> None:
         "bind": "tcp://0.0.0.0:6000",
         "trt": True,
         "startup_s": 900.0,
+        "cpu_threads": 2,
     }
 
 
@@ -61,3 +62,17 @@ def test_console_scripts_installed(exe: str) -> None:
     path = shutil.which(exe) or str(__import__("pathlib").Path(sys.executable).parent / exe)
     out = subprocess.run([path, "--help"], capture_output=True, text=True, check=True).stdout
     assert exe in out
+
+
+@pytest.mark.parametrize(("threads", "calls"), [(0, []), (3, [3])])
+def test_cpu_thread_limit_follows_config(monkeypatch, threads: int, calls: list[int]) -> None:
+    """T-97: cpu_threads = 0 leaves the pools alone; n caps them at n."""
+    seen: list[int] = []
+    monkeypatch.setattr("avb.core.threads.limit_cpu_threads", lambda n=2: seen.append(n))
+    monkeypatch.setattr(cli, "run", lambda *a, **k: 0)
+    from avb.config import load_config
+
+    cfg = load_config(None, {"cpu_threads": threads})
+    monkeypatch.setattr(cli, "load_config", lambda *_a, **_k: cfg)
+    assert cli.main([]) == 0
+    assert seen == calls
