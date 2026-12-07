@@ -246,7 +246,7 @@
 - 做什麼：拿掉沒有讀取者的 category mask 輸出；`Vision` 可在 IDLE 時跳過分割（booth 依狀態切換）。
 - 驗收：IDLE 時不跑分割器、LIVE 時照常；`VisionResult` 對外欄位不變；既有 vision 測試通過。
 
-### [ ] T-92 V2 GPU 前處理與等待（M3、M9）
+### [~] T-92 V2 GPU 前處理與等待（M3、M9）
 - deps：T-35
 - 做什麼：uint8 經 pinned memory `non_blocking` 上傳後在 GPU 轉 bf16；整個 chunk 包在 `torch.inference_mode()`；GPU 執行緒改用 `Condition` 等新幀；V2 寬高必須是 16 的倍數。
 - 驗收：寬高不是 16 倍數時建構失敗並給出建議值；新幀進來時 GPU 執行緒立即被喚醒（假 pipeline 測試）；`[CUDA]` 實機每 chunk 時間不變差。

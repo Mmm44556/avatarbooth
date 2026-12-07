@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-92 V2 GPU 前處理與等待  [~]
+- 做了什麼：`_LiveV2` 的輸入改成 uint8 從 pinned memory `non_blocking` 上傳（資料量是 float32 的 1/4），在 GPU 上轉 float、正規化到 [-1, 1] 再轉 bf16，數值與原本相同（先 float32 再 bf16）。`prepare` 與每個 chunk 包在 `torch.no_grad()`。GPU 執行緒不再每 3 ms 輪詢：`generate()` 湊滿一個 chunk、`load_theme`、`reset_stream`、暖機、`close` 都會喚醒它，閒置時最多等 50 ms。真實管線建立前檢查寬高是 16 的倍數，錯誤訊息附建議值。來源：總報告 M3、M9 前半。
+- 量測數字：Mac 單元測試通過（喚醒、尺寸檢查）。上傳與轉換在 CUDA 上 ⚠️ 尚未實測（這台 Mac 沒有 torch）。
+- 問題與處理：沒有用總報告建議的 `torch.inference_mode()`：第一個 chunk 內配置的 KV cache 會變成 inference tensor，之後在 mode 外由 `prepare()` 原地更新時 PyTorch 會報錯；`no_grad` 沒有這個限制。16 倍數是依上游架構推論（Wan VAE 8 倍＋patch 2），只檢查真實管線，假 pipeline 測試不受影響。
+- 下一輪注意事項：`[CUDA]` 在 NVIDIA 主機跑 `make test-cuda` 與 V2 bench（T-99）確認每 chunk 時間沒變差、輸出畫面與改動前一致；確認 16 倍數限制正確。
+
 ## 2026-12-07  T-91 vision 省工  [x]
 - 做了什麼：`MediaPipeSegmenter(category_mask=...)`、`Vision.from_config(seg_classes=...)`：booth 建立時關掉多類別分割圖（booth 沒有任何讀取者），不再產生並放大到全解析度。`Vision` 與 `from_config` 的預設仍輸出 `seg_classes`（SPEC 3 欄位與 T-11／T-82 驗收不變）。`Vision.segment_enabled`：booth 在 IDLE 且沒有任何已確認的人時暫停分割（回傳快取的全 1 遮罩），有人被確認就恢復（早於 IDLE→LIVE 的 0.5 s），恢復時遮罩 EMA 重新開始。來源：總報告 M5（「遮罩留在推論尺寸」會改變 `VisionResult.person_mask` 的全解析度契約與既有驗收，這輪沒做）。
 - 量測數字：Mac 單元測試通過。省下的 CPU ⚠️ 尚未實測（展場無人時段分割完全不跑）。

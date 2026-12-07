@@ -547,3 +547,36 @@ def test_cuda_v2_installed_or_skip(tmp_path: Path) -> None:
     res = g.generate(_req(img, 0))
     assert res.image.shape == (512, 512, 3) and res.image.dtype == np.uint8
     g.close()
+
+
+def test_gpu_thread_is_woken_by_a_full_buffer() -> None:
+    """T-92: generate() wakes the GPU thread once a chunk is ready (no 3 ms polling)."""
+    import threading
+
+    g, pipe = _gen(FakePipeline(chunk_size=2))
+    sets: list[int] = []
+
+    class Spy(threading.Event):
+        def set(self) -> None:
+            sets.append(len(pipe.chunks))
+            super().set()
+
+    g._wake = Spy()
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        g.generate(_req(src, 0))
+        g.generate(_req(src, 1))
+        assert sets == []  # 2 of 3 frames: nothing to do yet
+        g.generate(_req(src, 2))
+        assert sets == [0]
+        _wait(lambda: len(pipe.chunks) == 1)
+    finally:
+        g.close()
+
+
+def test_v2_size_must_be_a_multiple_of_16() -> None:
+    from avb.gen.streamdiffusion_v2 import _check_v2_size
+
+    _check_v2_size(672, 384)
+    with pytest.raises(GenerationError, match="multiples of 16.*try 512x896"):
+        _check_v2_size(520, 900)

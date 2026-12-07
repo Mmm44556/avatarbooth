@@ -158,6 +158,7 @@ class StreamDiffusionV2Generator:
         self._pipe: V2Pipeline | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()  # new input / theme: the GPU thread looks at once
         # camera frames waiting for a chunk, with their request frame ids
         self._buf: list[np.ndarray] = []
         self._buf_ids: list[int] = []
@@ -237,6 +238,7 @@ class StreamDiffusionV2Generator:
             self._oom_until = 0.0  # an explicit theme change retries at once after an OOM
             # hold the last decode until the new theme decodes: never flash the camera (D-21)
             self._reset_locked(keep_last=True)
+        self._wake.set()
 
     def reset_stream(self) -> None:
         """New visitor (booth went IDLE): forget everything, including the last decode, so
@@ -245,6 +247,7 @@ class StreamDiffusionV2Generator:
             self._pending_theme = self.theme
             self._oom_until = 0.0
             self._reset_locked(keep_last=False)
+        self._wake.set()
 
     # ------------------------------------------------------------------ per frame
 
@@ -272,6 +275,8 @@ class StreamDiffusionV2Generator:
                     del self._buf[:extra]
                     del self._buf_ids[:extra]
                     self.stats["dropped_in"] += extra
+                if len(self._buf) >= self._need():
+                    self._wake.set()
             if self._out:
                 self._last_id, self._last = self._out.popleft()
                 self.stats["shown"] += 1
@@ -363,6 +368,7 @@ class StreamDiffusionV2Generator:
         if time.monotonic() < self._oom_until:
             self._stop.wait(0.05)
             return
+        self._wake.clear()  # before looking: a frame added after this wakes the wait below
         with self._lock:
             pending, self._pending_theme = self._pending_theme, None
             need = self._need()
@@ -396,7 +402,7 @@ class StreamDiffusionV2Generator:
                     self._error = None
             return
         if chunk is None:
-            self._stop.wait(0.003)
+            self._wake.wait(0.05)  # woken by generate() / load_theme(); was a 3 ms poll
             return
         self._decode(chunk, epoch)
 
@@ -496,6 +502,7 @@ class StreamDiffusionV2Generator:
                 if not done and len(self._buf) < self._need():
                     self._buf.append(dummy)  # bypasses the PTS grid
                     self._buf_ids.append(-1)
+                    self._wake.set()
             time.sleep(0.01)
         with self._lock:
             decoded = self.stats["chunks_out"] > out0
@@ -540,6 +547,7 @@ class StreamDiffusionV2Generator:
     def close(self) -> None:
         if self._worker is not None:
             self._stop.set()
+            self._wake.set()
             self._worker.join(timeout=5.0)
             self._worker = None
         close = getattr(self._pipe, "close", None)
@@ -547,7 +555,19 @@ class StreamDiffusionV2Generator:
             close()
 
 
+def _check_v2_size(width: int, height: int) -> None:
+    """Wan VAE (8x) + DiT patch (2x): width and height must be multiples of 16
+    (inferred from the upstream architecture; confirm on the GPU host)."""
+    if width % 16 or height % 16:
+        w, h = max(16, round(width / 16) * 16), max(16, round(height / 16) * 16)
+        raise GenerationError(
+            f"StreamDiffusionV2 needs gen.width/height in multiples of 16, got "
+            f"{width}x{height}; try {w}x{h}"
+        )
+
+
 def _default_pipeline_factory(cfg: V2BackendConfig) -> V2Pipeline:
+    _check_v2_size(cfg.width, cfg.height)
     ckpt = Path(cfg.checkpoint_folder)
     if not ckpt.is_dir():
         raise GenerationError(
@@ -593,7 +613,10 @@ class _LiveV2:
         self.inner.noise_scale = float(np.clip(strength, 0.05, 0.95))
 
     def prepare(self, prompt: str) -> None:
-        self.inner.prepare(prompt)
+        import torch
+
+        with torch.no_grad():
+            self.inner.prepare(prompt)
         self._first = True
         self._noise = float(self.inner.noise_scale)
         self._init_noise = self._noise
@@ -602,10 +625,24 @@ class _LiveV2:
     def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
         import torch
 
+        # no_grad, not inference_mode: the KV cache allocated during a chunk is updated in
+        # place by a later prepare(), which inference tensors forbid outside the mode
+        with torch.no_grad():
+            return self._process_chunk(torch, frames)
+
+    def _upload(self, torch: Any, frames: np.ndarray) -> Any:
+        """uint8 (T, H, W, 3) -> bf16 (1, 3, T, H, W) in [-1, 1] on the GPU. The upload is
+        uint8 (a quarter of float32) from pinned memory; the conversion runs on the GPU."""
+        x = torch.from_numpy(np.ascontiguousarray(frames))
+        device = torch.device(self.inner.device)
+        if device.type == "cuda":
+            x = x.pin_memory().to(device, non_blocking=True)
+        x = x.to(device).permute(3, 0, 1, 2).unsqueeze(0)
+        return x.float().div_(127.5).sub_(1.0).to(torch.bfloat16)
+
+    def _process_chunk(self, torch: Any, frames: np.ndarray) -> np.ndarray | None:
         t = frames.shape[0]
-        # Wan-style [-1, 1], NCHW batch
-        x = torch.from_numpy(frames).to(dtype=torch.float32).div_(127.5).sub_(1.0)
-        x = x.permute(3, 0, 1, 2).unsqueeze(0).to(device=self.inner.device, dtype=torch.bfloat16)
+        x = self._upload(torch, frames)  # Wan-style [-1, 1], (B, C, T, H, W)
         if self._first:
             current_start = 0
             frame_seq = int(self.inner.pipeline_manager.pipeline.frame_seq_length)
