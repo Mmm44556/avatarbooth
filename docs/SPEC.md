@@ -173,7 +173,7 @@ preview.png       # 選單縮圖
   - `person_on_plate`：只取生成結果中的人像（用 `person_mask` 對應到生成座標），合成到 `background.png` 上；背景穩定、不閃爍。**預設此模式**。
 - 兩種生成外觀（主題 `generation.appearance`）：
   - `camera`（預設）：img2img 起點是鏡頭裁切，生成「鏡頭裡的人穿主題服裝的版本」。
-  - `character`：img2img 起點是 `character.png`（cover 縮放到生成解析度）；pose ControlNet 仍來自鏡頭骨架。Canny 禁止（會把鏡頭輪廓貼回去）。角色圖必須是自創素材（D-05）。
+  - `character`：img2img 起點是 `character.png`（cover 縮放到生成解析度）；pose ControlNet 仍來自鏡頭骨架。Canny 禁止（會把鏡頭輪廓貼回去）。合成時不使用鏡頭人像遮罩（避免頭被切掉）。角色圖必須是自創素材（D-05）。
 - 遮罩羽化、邊緣光（rim light）調整、整體調色（LUT 或簡單曲線），讓人和背景融合。
 - `overlay.png` 最後疊上。
 - 負面提示詞預設包含避免文字與標誌的詞（logo、text、watermark、brand 等），減少生成出看起來像真實品牌的標誌。

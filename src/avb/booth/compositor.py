@@ -166,6 +166,17 @@ class Compositor:
             self._empty = out
         return self._empty
 
+    def _full_gen_frame(self) -> bool:
+        """Show the whole generated image: full_frame themes, or character appearance.
+
+        ``person_on_plate`` cuts with the *camera* silhouette. A character.png init is
+        usually a different pose than the live person, so that cut punches a hole through
+        the generated head (D-33).
+        """
+        theme = self.theme
+        assert theme is not None
+        return theme.mode == "full_frame" or theme.appearance == "character"
+
     def person_layer(self, gen: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(graded person image, alpha) at generation resolution, mirrored if enabled."""
         theme = self.theme
@@ -174,7 +185,7 @@ class Compositor:
             raise ValueError(f"image {gen.shape[:2]} and mask {mask.shape[:2]} sizes differ")
         if self.mirror:
             gen, mask = cv2.flip(gen, 1), cv2.flip(mask, 1)
-        if theme.mode == "full_frame":
+        if self._full_gen_frame():
             img = grade(gen, theme.look.tint, theme.look.tint_strength)
             return img, np.ones(mask.shape, np.float32)
         scale = gen.shape[1] / self.out_w  # feather_px is in output pixels
@@ -199,7 +210,7 @@ class Compositor:
         img, alpha = self.person_layer(gen, mask)
         w, h = self.out_w, self.out_h
         assert self.theme is not None
-        if self.theme.mode == "full_frame":
+        if self._full_gen_frame():
             out = self.upscale(img, w, h)
             if out is img:
                 out = out.copy()

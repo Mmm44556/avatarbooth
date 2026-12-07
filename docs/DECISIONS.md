@@ -273,7 +273,8 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - **動作**：pose ControlNet 仍由 MediaPipe 骨架圖提供。相似度過濾已經比對 pose 圖，角色圖靜止時人一動仍會生成。
 - **禁止 canny**：canny 會把鏡頭人物輪廓鎖回去，和外觀來源衝突。
 - **不做**：IP-Adapter、FaceID、換臉、把任意 PNG 當每幀精確「就是這個人在做你的動作」（那是 pose transfer 管線）。角色長相靠角色圖 + prompt / LoRA；pose 對齊程度受 SD1.5 ControlNet 限制。
-- **素材**：角色圖必須自創或有商用授權（D-05），不得用真實球員／名人照片。不進 git。
+- **素材**：角色圖必須自創或有商用授權（D-05），不得用真實球員／名人照片。
+- **合成**：`appearance = "character"` 時不要用鏡頭人像遮罩去剪生成圖（角色姿態和鏡頭的人對不齊，頭會被挖掉）。整張生成結果上屏，等同 `full_frame`。
 - 時間穩定與安全擋下時仍用**鏡頭裁切**（光流與 fallback），不用角色圖。
 
 ---
