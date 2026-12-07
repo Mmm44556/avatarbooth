@@ -291,7 +291,7 @@
 - 做什麼：`_conds` 找不到來源幀時記 `cond_miss`；非 V2 生成器的 `COND_HISTORY` 縮小。
 - 驗收：log 出現 `cond_miss` 計數；SD1.5／Passthrough 只保留少量條件。
 
-### [ ] T-101 空場景背景只在確定沒人時更新（M15）
+### [x] T-101 空場景背景只在確定沒人時更新（M15）
 - deps：T-40
 - 做什麼：連續 `cutout.plate_empty_frames` 幀沒有任何人（含未確認的 track）才更新空場景背景。
 - 驗收：有人剛入鏡、尚未確認的幀不會被存成背景。

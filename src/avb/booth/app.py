@@ -504,12 +504,14 @@ class BoothApp:
 
     def _maybe_capture_plate(self, rgb: np.ndarray, vis: VisionResult) -> None:
         """Keep an empty-scene camera view for person_on_camera (memory only)."""
-        if not self.cfg.cutout.clean_plate or vis.persons or self.conditioner.follow_people:
+        busy = bool(vis.persons) or getattr(vis, "detections", 0) > 0
+        if not self.cfg.cutout.clean_plate or busy or self.conditioner.follow_people:
             self._empty_frames = 0
             return
         self._empty_frames += 1
-        if self._clean_plate is not None and self._empty_frames % self.cfg.cutout.plate_every:
-            return
+        settled = self._empty_frames - self.cfg.cutout.plate_empty_frames
+        if settled < 0 or settled % self.cfg.cutout.plate_every:
+            return  # not empty long enough yet, or not a refresh frame
         fh, fw = rgb.shape[:2]
         box = fit_crop(
             *target_crop([], fw, fh, self.conditioner.aspect), fw, fh, self.conditioner.aspect

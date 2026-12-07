@@ -610,3 +610,29 @@ def test_cond_miss_is_logged_and_history_depends_on_path(
     live = [r for r in _records(log) if r["state"] == "LIVE"]
     assert live and all(r.get("cond_miss") for r in live)
     assert app.cond_misses == len(live) and len(app._conds) <= 4
+
+
+def test_clean_plate_waits_for_a_really_empty_scene(tmp_path: Path, synthetic_dir: Path) -> None:
+    """T-101: no plate while any pose is seen (unconfirmed / outside the zone), and only
+    after cutout.plate_empty_frames empty frames."""
+    import dataclasses
+
+    app, _log = _app(
+        tmp_path,
+        synthetic_dir,
+        "enter_exit",
+        **{"conditioning.follow_people": "off", "cutout.plate_empty_frames": 3},
+    )
+    rgb = np.zeros((32, 32, 3), np.uint8)
+    empty = app.vision.process(0, 0, rgb)
+    empty = dataclasses.replace(empty, persons=[], detections=0)
+    seen = dataclasses.replace(empty, detections=1)  # a half-entered, unconfirmed person
+    for _ in range(10):
+        app._maybe_capture_plate(rgb, seen)
+    assert app._clean_plate is None
+    for _ in range(2):
+        app._maybe_capture_plate(rgb, empty)
+    assert app._clean_plate is None  # not empty long enough
+    app._maybe_capture_plate(rgb, empty)
+    assert app._clean_plate is not None
+    app.close()

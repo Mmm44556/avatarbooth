@@ -75,6 +75,7 @@ class VisionResult:
     person_mask: np.ndarray  # (H, W) float32 0..1，所有人的聯集
     seg_classes: np.ndarray | None  # (h, w) uint8，多類別分割
     gestures: list[GestureEvent]
+    detections: int  # 這一幀整張畫面偵測到的姿態數（互動區外、尚未確認的都算；T-101 空場景判斷）
 
 
 @dataclass

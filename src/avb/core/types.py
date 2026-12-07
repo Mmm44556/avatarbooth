@@ -37,6 +37,9 @@ class VisionResult:
     person_mask: np.ndarray  # (H, W) float32 0..1, union of all people
     seg_classes: np.ndarray | None = None  # (h, w) uint8 multiclass segmentation
     gestures: list[GestureEvent] = field(default_factory=list)
+    # poses seen anywhere in the frame this time, before the interaction zone and the
+    # enter hysteresis: is the scene really empty (T-101)
+    detections: int = 0
 
 
 @dataclass

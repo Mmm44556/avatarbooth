@@ -301,7 +301,8 @@ class Vision:
         )
 
         dets = []
-        for obs in self.pose.detect(small, timestamp_ms):
+        observed = self.pose.detect(small, timestamp_ms)
+        for obs in observed:
             xy = obs.landmarks * scale  # normalized: exact at any inference size
             box = bbox_from_landmarks(xy, obs.visibility, w, h)
             if in_zone(box, self.zone, w, h):
@@ -348,7 +349,9 @@ class Vision:
         if zone is not None:
             mask = mask * zone
         events = self.gestures.update(persons, timestamp_ms) if self.gestures else []
-        return VisionResult(frame_id, timestamp_ms, persons, mask, classes, events)
+        return VisionResult(
+            frame_id, timestamp_ms, persons, mask, classes, events, detections=len(observed)
+        )
 
     def close(self) -> None:
         if self._pool is not None:

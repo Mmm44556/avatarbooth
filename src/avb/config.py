@@ -89,6 +89,10 @@ class CutoutConfig:
     # the generated one. Falls back to the live camera until one exists.
     clean_plate: bool = True
     plate_every: int = 15  # refresh the empty-scene plate every n empty frames
+    # nobody at all (no pose anywhere, confirmed or not, in or out of the zone) for this
+    # many frames before the plate is taken: half-entered people stay out of it (T-101).
+    # Unconfirmed people already count as "somebody"; this only rides out detector misses
+    plate_empty_frames: int = 5
 
 
 @dataclass
@@ -261,6 +265,8 @@ class AppConfig:
             raise ConfigError("cutout.mask must be generated/camera")
         if len(self.camera.fourcc) not in (0, 4):
             raise ConfigError("camera.fourcc must be empty or 4 characters (e.g. MJPG)")
+        if self.cutout.plate_empty_frames < 1:
+            raise ConfigError("cutout.plate_empty_frames must be >= 1")
         if self.cutout.plate_every < 1:
             raise ConfigError("cutout.plate_every must be >= 1")
         if self.conditioning.follow_people not in ("auto", "on", "off"):
