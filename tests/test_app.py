@@ -482,3 +482,36 @@ def test_booth_warms_up_only_local_generators(
         assert Counting.warmups == warmups
     finally:
         app.close()
+
+
+def test_same_decode_is_composed_once(tmp_path: Path, synthetic_dir: Path) -> None:
+    """T-89: a generator slower than the camera returns one decode for several ticks; it is
+    checked, segmented and composed once, and the screen still shows it every tick."""
+
+    class Repeating(PassthroughGenerator):
+        """Like V2: each decode is returned for 3 consecutive camera frames."""
+
+        last: tuple[int, np.ndarray] | None = None
+
+        def generate(self, req: GenRequest) -> GenResult:
+            src = req.frame_id - req.frame_id % 3
+            if self.last is None or self.last[0] != src:
+                self.last = (src, super().generate(req).image)
+            return GenResult(src, self.last[1].copy(), 0.0)  # remote: a new array each time
+
+    from avb.booth.safety import FunctionChecker, SafetyGate
+
+    checked: list[int] = []
+    gate = SafetyGate(FunctionChecker(lambda _img: checked.append(1) or 0.0), threshold=0.5)
+    app, log = _app(tmp_path, synthetic_dir, "enter_exit", gen=Repeating())
+    app.safety = gate
+    composed: list[int] = []
+    real = app.compositor.compose
+    app.compositor.compose = lambda *a, **k: composed.append(1) or real(*a, **k)
+    app.run()
+    app.close()
+    live = [r for r in _records(log) if r["state"] == "LIVE" and "gen_error" not in r]
+    reused = [r for r in live if r.get("gen_reused")]
+    assert reused and len(composed) + len(reused) == len(live)
+    assert len(checked) == len(composed)  # one safety check per unique decode
+    assert app.finish_reused == len(reused)

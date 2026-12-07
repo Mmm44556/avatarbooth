@@ -177,6 +177,8 @@ class SafetyConfig:
     checker: str = "auto"
     model: str = "safety/nsfw_vit_int8.onnx"  # relative to models_dir
     threshold: float = 0.6  # unsafe probability that blocks a frame ([HUMAN] tuning)
+    # units: unique generated frames (a decode the booth shows for several ticks counts
+    # once, D-36)
     hold_frames: int = 15  # keep blocking this many frames after an unsafe verdict
     every_n: int = 1  # classify every n-th generated frame
 

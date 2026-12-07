@@ -273,6 +273,12 @@ class BoothApp:
         # recent conditioning by frame id: a video generator (V2) returns decodes of older
         # camera frames, and the mask / camera background must come from that same frame
         self._conds: OrderedDict[int, Conditioned] = OrderedDict()
+        # the last composed output and what it was made from: a video generator slower than
+        # the camera returns the same decode for several ticks; it is composed once (T-89)
+        self._finish_key: tuple | None = None
+        self._finish_out: np.ndarray | None = None
+        self._finish_info: dict[str, Any] = {}
+        self.finish_reused = 0
         self.rss_mb: list[float] = []  # sampled every RSS_EVERY frames (T-81 memory watch)
         self.mem_mb: list[float] = []  # same instants, mem_mb() (the metric soak judges)
         self._consent = False  # set by CONSENT->COUNTDOWN, cleared after the capture
@@ -389,6 +395,7 @@ class BoothApp:
         generator re-prepares while nobody watches)."""
         if self.worker is not None:
             self.worker.clear()
+        self._finish_key = self._finish_out = None
         if not stream:
             return {}
         reset = getattr(self.gen, "reset_stream", None)
@@ -400,7 +407,32 @@ class BoothApp:
             return {"gen_reset_error": str(e)}
         return {"gen_reset": True}
 
+    def _result_key(self, res: GenResult) -> tuple:
+        """What the composed output depends on: the decode (source frame id + a sparse
+        sample of its pixels; remote results are new arrays), theme, background plate."""
+        img = res.image
+        sample = np.ascontiguousarray(
+            img[:: max(img.shape[0] // 24, 1), :: max(img.shape[1] // 24, 1)]
+        )
+        theme = (self.theme.id, self.theme.params.params_version) if self.theme else None
+        return (res.frame_id, img.shape, hash(sample.tobytes()), theme, id(self._clean_plate))
+
     def _finish(self, res: GenResult, cond: Conditioned) -> np.ndarray:
+        key = self._result_key(res)
+        if key == self._finish_key and self._finish_out is not None:
+            # same decode as last tick: no safety submit, segmentation or compositing again;
+            # a block in progress keeps the cached (camera) frame until a new decode arrives
+            self.finish_reused += 1
+            self._t_temporal = self._t_compose = self._t_safety = 0.0
+            self._safety_info.update(self._finish_info, gen_reused=True)
+            return self._finish_out
+        out = self._finish_new(res, cond)
+        out.setflags(write=False)  # shared by later ticks: nobody may draw on it
+        self._finish_key, self._finish_out = key, out
+        self._finish_info = dict(self._safety_info)
+        return out
+
+    def _finish_new(self, res: GenResult, cond: Conditioned) -> np.ndarray:
         image = res.image
         if self.safety is not None:
             ts = self.clock()

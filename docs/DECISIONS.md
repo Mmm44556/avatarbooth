@@ -296,6 +296,12 @@ D-33 的 `appearance = "character"`（`character.png` + pose ControlNet 當 pose
 - 不刪 `streamdiffusion`（SD1.5）後端、Passthrough、Mac/CI 測試。
 - `themes/*/character.png` 不得進 git（真實球員／名人照片違反 D-05）。
 
+## D-36 V2 整合修正（M9，依 shared/analysis/總報告.md）
+2026-12-07 六個角度的靜態分析整合後的修正。效能與畫質效果都尚未在 GPU 上實測。第六節「需要人工決策」的事項（V2 延遲目標、遮罩策略、輸出節奏預設、品牌安全替代、主題外觀）**沒有在這裡定案**，預設行為維持不變。
+- **新訪客不見上一位（T-86）**：生成器可選方法 `reset_stream()`；booth 每次進入 IDLE 呼叫它並清掉最後結果。`GenResult.pending` 表示影片生成器還沒有任何解碼，booth 沿用上一張輸出，不顯示原始相機。換主題保留最後一張（D-21）。
+- **remote 主題重送（T-88）**：伺服器回覆帶 `boot_id`，只有重啟才重送主題。
+- **同一張生成結果只後製一次（T-89）**：booth 依（來源幀 id、像素取樣指紋、主題、背景）快取合成結果。安全檢查因此以「唯一的生成幀」計數：`safety.hold_frames` 與 `every_n` 的單位從「booth tick」變成「生成幀」。V2 約 13–16 fps 時，同樣的 `hold_frames` 封鎖時間約為原本的 2 倍（較保守）。
+
 ---
 
 ## 授權表
