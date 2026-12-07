@@ -30,10 +30,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 
 from avb.booth.compositor import Compositor
-from avb.booth.conditioning import Conditioned, Conditioner
+from avb.booth.conditioning import Conditioned, Conditioner, crop_resize, fit_crop, target_crop
 from avb.booth.photo import Photo, PhotoStore
 from avb.booth.safety import SafetyGate
 from avb.booth.state import Action, BoothStateMachine, State
@@ -213,8 +214,14 @@ class BoothApp:
         photos: PhotoStore | None = None,
         share: Any = None,
         safety: SafetyGate | None = None,
+        gen_segmenter: Any = None,
     ) -> None:
         self.cfg = cfg
+        # segments the *generated* image (cutout.mask = "generated"); None = camera mask
+        self.gen_segmenter = gen_segmenter
+        self._gen_seg_ts = 0
+        self._clean_plate: np.ndarray | None = None  # empty scene, memory only
+        self._empty_frames = 0
         self.source, self.vision, self.gen, self.output = source, vision, generator, output
         self.themes = themes
         self.sync = bool(cfg.sync)
@@ -381,11 +388,48 @@ class BoothApp:
                     self.stabilizer.reset()
         t0 = self.clock()
         stable = self.stabilizer(image, cond.image)
-        # person_on_camera: real background = the camera frame this generation came from
         t1 = self.clock()
-        out = self.compositor.compose(stable, cond.mask, camera=cond.image)
+        mask, camera = self._cutout(stable, cond, blocked=image is cond.image)
+        out = self.compositor.compose(stable, mask, camera=camera)
         self._t_temporal, self._t_compose = (t1 - t0) * 1000, (self.clock() - t1) * 1000
         return out
+
+    def _cutout(
+        self, gen: np.ndarray, cond: Conditioned, blocked: bool
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """(person mask, camera background) for compositing ``gen``."""
+        mode = self.theme.mode if self.theme is not None else "full_frame"
+        if mode == "full_frame" or blocked:
+            return cond.mask, cond.image
+        mask = cond.mask
+        if self.gen_segmenter is not None:
+            # the outline the model actually drew (it rarely matches the camera person)
+            self._gen_seg_ts += 33
+            prob, _cls = self.gen_segmenter.segment(gen, self._gen_seg_ts)
+            if prob.shape != gen.shape[:2]:
+                prob = cv2.resize(
+                    prob, (gen.shape[1], gen.shape[0]), interpolation=cv2.INTER_LINEAR
+                )
+            mask = prob.astype(np.float32)
+        camera = cond.image
+        plate = self._clean_plate
+        if mode == "person_on_camera" and plate is not None and plate.shape == camera.shape:
+            camera = plate  # nobody real in it: the real person cannot show at the edges
+        return mask, camera
+
+    def _maybe_capture_plate(self, rgb: np.ndarray, vis: VisionResult) -> None:
+        """Keep an empty-scene camera view for person_on_camera (memory only)."""
+        if not self.cfg.cutout.clean_plate or vis.persons or self.conditioner.follow_people:
+            self._empty_frames = 0
+            return
+        self._empty_frames += 1
+        if self._clean_plate is not None and self._empty_frames % self.cfg.cutout.plate_every:
+            return
+        fh, fw = rgb.shape[:2]
+        box = fit_crop(
+            *target_crop([], fw, fh, self.conditioner.aspect), fw, fh, self.conditioner.aspect
+        )
+        self._clean_plate = crop_resize(rgb, box, self.conditioner.gen_w, self.conditioner.gen_h)
 
     def process(
         self,
@@ -403,6 +447,7 @@ class BoothApp:
             if len(self._capture_t) > 256:
                 self._capture_t.pop(next(iter(self._capture_t)))
         stages: dict[str, float] = {"vision": round(t_vision_ms, 3)}
+        self._maybe_capture_plate(rgb, vis)
         while self._theme_requests:
             assert self.theme is not None
             self.set_theme(self.themes.next_id(self.theme.id, self._theme_requests.popleft()))
@@ -672,7 +717,8 @@ class BoothApp:
     def close(self) -> None:
         if self.worker is not None:
             self.worker.close()
-        for obj in (self.output, self.gen, self.vision, self.source, self.share, self.safety):
+        objs = (self.output, self.gen, self.vision, self.source, self.share, self.safety)
+        for obj in (*objs, self.gen_segmenter):
             close = getattr(obj, "close", None)
             if callable(close):
                 close()
@@ -718,6 +764,12 @@ class BoothApp:
         cutout = any(themes.get(t).mode != "full_frame" for t in themes.ids)
         if restyle and cutout:
             print("avb: person cutout themes present: segmentation stays on", flush=True)
+        gen_segmenter = None
+        if cutout and cfg.cutout.mask == "generated":
+            from avb.core.models import resolve_model
+            from avb.core.vision import MediaPipeSegmenter
+
+            gen_segmenter = MediaPipeSegmenter(resolve_model(cfg.vision.seg_model, cfg.models_dir))
         vision = Vision.from_config(
             cfg.vision,
             cfg.models_dir,
@@ -751,4 +803,5 @@ class BoothApp:
             photos=photos,
             share=share,
             safety=safety,
+            gen_segmenter=gen_segmenter,
         )

@@ -313,15 +313,24 @@ def test_mask_and_background_come_from_the_generated_frame(
             pass
 
     gen = Lagging()
-    app, _log = _app(tmp_path, synthetic_dir, gen=gen)
+    app, _log = _app(tmp_path, synthetic_dir, gen=gen, **{"cutout.clean_plate": False})
     conds: dict[int, object] = {}
     used: list[tuple[object, object]] = []
-    real_cond, real_compose = app.conditioner.__call__, app.compositor.compose
+    real_compose = app.compositor.compose
 
-    def cond_spy(rgb, vis):
-        c = real_cond(rgb, vis)
-        conds[vis.frame_id] = c
-        return c
+    class CondSpy:
+        def __init__(self, inner) -> None:
+            self.inner = inner
+
+        def __getattr__(self, name: str):
+            return getattr(self.inner, name)
+
+        def __call__(self, rgb, vis):
+            c = self.inner(rgb, vis)
+            conds[vis.frame_id] = c
+            return c
+
+    cond_spy = CondSpy(app.conditioner)
 
     def compose_spy(gen, mask, camera=None):
         used.append((mask, camera))
@@ -336,3 +345,41 @@ def test_mask_and_background_come_from_the_generated_frame(
     assert len(used) == len(gen.returned) and gen.returned != gen.seen
     assert [masks[id(m)] for m, _c in used] == gen.returned
     assert [cams[id(c)] for _m, c in used] == gen.returned
+
+
+def test_cutout_uses_generated_outline_and_empty_scene(tmp_path: Path, synthetic_dir: Path) -> None:
+    """No "bubble person": the mask follows the person the model drew, and the background
+    is the camera with nobody in it (so the real person cannot show around the edges)."""
+
+    class GenSeg:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def segment(self, rgb, ts):
+            self.calls += 1
+            m = np.zeros(rgb.shape[:2], np.float32)
+            m[10:20, 10:20] = 1.0
+            return m, None
+
+        def close(self) -> None:
+            pass
+
+    app, _log = _app(tmp_path, synthetic_dir, "enter_exit", **{"conditioning.follow_people": "off"})
+    seg = GenSeg()
+    app.gen_segmenter = seg
+    used: list[tuple[np.ndarray, np.ndarray]] = []
+    real = app.compositor.compose
+
+    def spy(gen, mask, camera=None):
+        used.append((mask, camera))
+        return real(gen, mask, camera=camera)
+
+    app.compositor.compose = spy  # type: ignore[method-assign]
+    app.run()
+    app.close()
+    assert app.theme is not None and app.theme.mode == "person_on_camera"
+    assert used and seg.calls == len(used)
+    assert all(m[15, 15] == 1.0 and m[0, 0] == 0.0 for m, _c in used)  # generated outline
+    plate = app._clean_plate
+    assert plate is not None  # enter_exit starts with an empty scene
+    assert any(c is plate for _m, c in used)

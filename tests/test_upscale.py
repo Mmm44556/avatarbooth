@@ -60,7 +60,8 @@ def test_plugs_into_compositor_and_validates() -> None:
 
     c = Compositor(1080, 1920, upscale=Upscaler())
     c.set_theme(ThemeLibrary(Path(__file__).resolve().parents[1] / "themes").get("ember_foxes"))
-    assert c.compose(_img(), np.ones((896, 512), np.float32)).shape == (1920, 1080, 3)
+    img = _img()
+    assert c.compose(img, np.ones((896, 512), np.float32), camera=img).shape == (1920, 1080, 3)
     with pytest.raises(ValueError):
         Upscaler("nearest-ish")
     with pytest.raises(ValueError):

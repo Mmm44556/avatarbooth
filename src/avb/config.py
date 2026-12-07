@@ -74,6 +74,21 @@ class ConditioningConfig:
 
 
 @dataclass
+class CutoutConfig:
+    """How generated people are cut out (person_on_plate / person_on_camera themes)."""
+
+    # "generated": segment the generated image (its people's own outline: no halo of
+    # generated background where the model drew the person smaller than the camera
+    # mask); "camera": the camera person mask
+    mask: str = "generated"
+    # person_on_camera: background = the camera with nobody in it, captured while the
+    # scene is empty (memory only, never stored), so the real person cannot show around
+    # the generated one. Falls back to the live camera until one exists.
+    clean_plate: bool = True
+    plate_every: int = 15  # refresh the empty-scene plate every n empty frames
+
+
+@dataclass
 class GenConfig:
     # generation resolution; must have the same aspect as the output content (9:16 here)
     width: int = 512
@@ -189,6 +204,7 @@ class AppConfig:
     gestures: GestureConfig = field(default_factory=GestureConfig)
     conditioning: ConditioningConfig = field(default_factory=ConditioningConfig)
     gen: GenConfig = field(default_factory=GenConfig)
+    cutout: CutoutConfig = field(default_factory=CutoutConfig)
     display: OutputConfig = field(default_factory=OutputConfig)
     state: StateConfig = field(default_factory=StateConfig)
     photo: PhotoConfig = field(default_factory=PhotoConfig)
@@ -218,6 +234,10 @@ class AppConfig:
             raise ConfigError("gen.v2_refresh_changed must be in 0..1")
         if not 0.1 <= self.gen.v2_stall_s <= 60.0:
             raise ConfigError("gen.v2_stall_s must be in 0.1..60")
+        if self.cutout.mask not in ("generated", "camera"):
+            raise ConfigError("cutout.mask must be generated/camera")
+        if self.cutout.plate_every < 1:
+            raise ConfigError("cutout.plate_every must be >= 1")
         if self.conditioning.follow_people not in ("auto", "on", "off"):
             raise ConfigError("conditioning.follow_people must be auto/on/off")
         if self.gen.transport not in ("jpeg", "raw", "shm"):

@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-35.b 去掉「泡泡人」光暈  [~]
+- 做了什麼：person_on_camera 時人物外圍一圈淡色光暈＝相機遮罩比 AI 畫出來的人大，差的那圈露出生成背景。新增 `[cutout]`：`mask = "generated"`（預設）對**生成畫面**做人像分割，遮罩跟著 AI 畫的輪廓；`clean_plate = true` 背景改用場景沒人時的相機畫面（只在記憶體，不存檔，每 15 個空幀更新），真人不會從邊緣露出來。沒有空場景畫面前退回即時相機。
+- 量測數字：Mac 測試通過（fake segmenter）。CUDA／實機待測。
+- 下一輪注意事項：多一次 MediaPipe 分割（生成解析度，較小）。空場景畫面取自開場或沒人時；相機自動曝光會讓有人時亮度不同，建議 `[camera] manual_exposure = true`。相機被移動就要讓場景空一下重新取。只在 `follow_people` 關閉（V2 預設）時使用空場景背景。
+
 ## 2026-12-07  T-35.b 只生成人物（背景用現實／自訂）＋修 V2 殘影＋拿掉底部隊名條  [~]
 - 做了什麼：
   - 殘影：V2 把 prepare 後最前面 3 幀永久當 attention sink（上游 `num_sink_tokens: 3`），只有 prepare 會清。我們熱身用黑幀且沒重新 prepare → sink 是黑幀＋開場內容，舊畫面一直混進來。改為熱身後重新 prepare；場景與 sink 幀差異（縮圖變化像素比例 > `v2_refresh_changed` 0.25）連續 3 個 chunk 時自動重新 prepare（最多每 `v2_refresh_min_s` 4 s 一次，期間畫面停在最後一張）。
