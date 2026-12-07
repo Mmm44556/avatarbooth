@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-91 vision 省工  [x]
+- 做了什麼：`MediaPipeSegmenter(category_mask=...)`、`Vision.from_config(seg_classes=...)`：booth 建立時關掉多類別分割圖（booth 沒有任何讀取者），不再產生並放大到全解析度。`Vision` 與 `from_config` 的預設仍輸出 `seg_classes`（SPEC 3 欄位與 T-11／T-82 驗收不變）。`Vision.segment_enabled`：booth 在 IDLE 且沒有任何已確認的人時暫停分割（回傳快取的全 1 遮罩），有人被確認就恢復（早於 IDLE→LIVE 的 0.5 s），恢復時遮罩 EMA 重新開始。來源：總報告 M5（「遮罩留在推論尺寸」會改變 `VisionResult.person_mask` 的全解析度契約與既有驗收，這輪沒做）。
+- 量測數字：Mac 單元測試通過。省下的 CPU ⚠️ 尚未實測（展場無人時段分割完全不跑）。
+- 下一輪注意事項：若要讓遮罩留在推論尺寸，需先改 SPEC 3 契約並同步 conditioning／compositor。
+
 ## 2026-12-07  T-90 person_on_camera 合成省工  [x]
 - 做了什麼：相機背景（翻轉＋放大到輸出解析度）依來源影像快取，空場景背景不變時不再每幀重算；相機背景改成單純 cubic 放大、不做 unsharp（銳化是給生成圖的，對相機畫面只會放大雜訊）。人像層與 alpha 只計算人物 bbox 範圍：`Upscaler.roi` 與 `upscale_roi` 用和 `cv2.resize` 相同的像素中心對應做 `warpAffine`，結果與「整張放大再裁切」相差 ≤ 2 灰階。自訂 upscaler 沒有 `roi` 時退回整張放大。來源：總報告 M4、C13。
 - 量測數字：Mac 單元測試通過。省下的時間 ⚠️ 尚未實測（1080p 輸出時人像整張放大與背景重算原本每幀都做）。

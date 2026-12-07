@@ -202,3 +202,24 @@ def test_mac_passthrough_pipeline_30fps_with_1080p_camera(
         out_dir=tmp_path,
     )
     assert r["output_fps"] >= 29.5, bench.pipeline_markdown(r)
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+def test_segmentation_can_pause_while_nobody_is_there(parallel: bool) -> None:
+    """T-91: paused -> the segmenter is not run, the mask is all ones; resuming restarts
+    the mask EMA (no history from before the pause)."""
+    pose, seg = RecPose(), EllipseSeg()
+    v = Vision(pose, seg, enter_frames=1, infer_max_side=480, parallel=parallel)
+    rgb = np.zeros((270, 480, 3), np.uint8)
+    try:
+        v.process(0, 0, rgb)
+        v.segment_enabled = False
+        r = v.process(1, 33, rgb)
+        assert len(seg.shapes) == 1 and r.person_mask.min() == 1.0
+        assert r.seg_classes is None
+        v.segment_enabled = True
+        assert v.smoother._state is None
+        r = v.process(2, 66, rgb)
+        assert len(seg.shapes) == 2 and r.person_mask.min() < 0.5
+    finally:
+        v.close()

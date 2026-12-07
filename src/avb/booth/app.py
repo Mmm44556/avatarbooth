@@ -526,6 +526,11 @@ class BoothApp:
             elif tr.src is State.IDLE and tr.dst is State.LIVE:
                 reset_info.update(self._reset_generation(stream=False))
         actions = self._apply(step.actions)
+        if hasattr(self.vision, "segment_enabled"):
+            # nobody here: no segmentation (it restarts while a person is confirmed, before
+            # IDLE -> LIVE, so the mask is warm when generation starts) (T-91)
+            on = self.force_live or self.state.state is not State.IDLE or bool(vis.persons)
+            self.vision.segment_enabled = on
         self._purge_photos()
         t1 = self.clock()
         stages["state"] = round((t1 - t0) * 1000, 3)
@@ -837,13 +842,16 @@ class BoothApp:
             from avb.core.models import resolve_model
             from avb.core.vision import MediaPipeSegmenter
 
-            gen_segmenter = MediaPipeSegmenter(resolve_model(cfg.vision.seg_model, cfg.models_dir))
+            gen_segmenter = MediaPipeSegmenter(
+                resolve_model(cfg.vision.seg_model, cfg.models_dir), category_mask=False
+            )
         vision = Vision.from_config(
             cfg.vision,
             cfg.models_dir,
             cfg.gestures,
             segment=not restyle or cutout,
             infer_max_side=side,
+            seg_classes=False,  # nothing in the booth reads the multiclass map (T-91)
         )
         generator = create_generator(cfg.generator, cfg.gen, cfg.models_dir)
         if not cfg.generator.startswith("remote://"):

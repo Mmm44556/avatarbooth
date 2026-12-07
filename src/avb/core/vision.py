@@ -113,7 +113,9 @@ class MediaPipePose:
 class MediaPipeSegmenter:
     """Selfie multiclass (person = 1 - background) or binary selfie segmenter."""
 
-    def __init__(self, model_path: str | Path) -> None:
+    def __init__(self, model_path: str | Path, category_mask: bool = True) -> None:
+        """``category_mask=False``: no multiclass map (``seg_classes`` None), for callers
+        that only use the person probability (the booth, T-91)."""
         from mediapipe.tasks.python import vision
         from mediapipe.tasks.python.core.base_options import BaseOptions
 
@@ -122,7 +124,7 @@ class MediaPipeSegmenter:
                 base_options=BaseOptions(model_asset_path=str(model_path)),
                 running_mode=vision.RunningMode.VIDEO,
                 output_confidence_masks=True,
-                output_category_mask=True,
+                output_category_mask=category_mask,
             )
         )
         self._ts = _MonotonicTs()
@@ -212,6 +214,8 @@ class Vision:
             else None
         )
         self._zone_mask: np.ndarray | None = None
+        self._segment_enabled = True
+        self._ones: np.ndarray | None = None
 
     @classmethod
     def from_config(
@@ -222,6 +226,7 @@ class Vision:
         *,
         segment: bool = True,
         infer_max_side: int | None = None,
+        seg_classes: bool = True,
     ) -> Vision:
         """Build with MediaPipe models from :class:`avb.config.VisionConfig` (and, if given,
         a :class:`avb.config.GestureConfig` to enable gesture detection).
@@ -232,7 +237,9 @@ class Vision:
             resolve_model(vision_cfg.pose_model, models_dir), num_poses=vision_cfg.num_poses
         )
         seg = (
-            MediaPipeSegmenter(resolve_model(vision_cfg.seg_model, models_dir)) if segment else None
+            MediaPipeSegmenter(resolve_model(vision_cfg.seg_model, models_dir), seg_classes)
+            if segment
+            else None
         )
         face = (
             MediaPipeFace(resolve_model(vision_cfg.face_model, models_dir), vision_cfg.num_poses)
@@ -251,6 +258,18 @@ class Vision:
             gestures=GestureDetector.from_config(gesture_cfg) if gesture_cfg else None,
             infer_max_side=side,
         )
+
+    @property
+    def segment_enabled(self) -> bool:
+        return self._segment_enabled
+
+    @segment_enabled.setter
+    def segment_enabled(self, on: bool) -> None:
+        """Pause segmentation while nobody is around (T-91); the mask EMA restarts when it
+        resumes, so an empty room's mask history never bleeds into a person."""
+        if on and not self._segment_enabled:
+            self.smoother.reset()
+        self._segment_enabled = bool(on)
 
     def _small(self, rgb: np.ndarray) -> np.ndarray:
         h, w = rgb.shape[:2]
@@ -274,9 +293,10 @@ class Vision:
         h, w = rgb.shape[:2]
         scale = np.array([w, h], np.float32)
         small = self._small(rgb)
+        segment = self.segmenter is not None and self._segment_enabled
         seg = (
-            self._pool.submit(self.segmenter.segment, small, timestamp_ms)
-            if self._pool is not None
+            self._pool.submit(self.segmenter.segment, small, timestamp_ms)  # type: ignore[union-attr]
+            if self._pool is not None and segment
             else None
         )
 
@@ -308,10 +328,14 @@ class Vision:
             )
         _assign_faces(persons, faces)
 
-        if self.segmenter is None:
-            mask = np.ones((h, w), np.float32)
+        if not segment:
+            if self._ones is None or self._ones.shape != (h, w):
+                self._ones = np.ones((h, w), np.float32)
+                self._ones.setflags(write=False)
+            mask = self._ones
             classes = None
         else:
+            assert self.segmenter is not None
             prob, classes = (
                 seg.result() if seg is not None else self.segmenter.segment(small, timestamp_ms)
             )

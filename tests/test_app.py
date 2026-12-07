@@ -515,3 +515,30 @@ def test_same_decode_is_composed_once(tmp_path: Path, synthetic_dir: Path) -> No
     assert reused and len(composed) + len(reused) == len(live)
     assert len(checked) == len(composed)  # one safety check per unique decode
     assert app.finish_reused == len(reused)
+
+
+def test_booth_pauses_segmentation_only_when_idle_and_empty(
+    tmp_path: Path, synthetic_dir: Path
+) -> None:
+    """T-91: no segmentation in an empty IDLE scene; on as soon as someone is confirmed."""
+    app, log = _app(tmp_path, synthetic_dir, "enter_exit")
+    seen: list[tuple[str, int, bool]] = []
+
+    class Spy:
+        def __init__(self, inner) -> None:
+            self.inner = inner
+            self.segment_enabled = True
+
+        def process(self, fid, ts, rgb):
+            r = self.inner.process(fid, ts, rgb)
+            seen.append((app.state.state.value, len(r.persons), self.segment_enabled))
+            return r
+
+    app.vision = Spy(app.vision)
+    app.run()
+    app.close()
+    assert any(not on for _s, _n, on in seen)  # paused at the start (empty IDLE)
+    # set after the state update of the previous frame: LIVE frames are always segmented
+    assert all(
+        on for i, (s, _n, on) in enumerate(seen) if s == "LIVE" and i and seen[i - 1][0] == "LIVE"
+    )
