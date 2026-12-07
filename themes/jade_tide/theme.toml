@@ -1,17 +1,23 @@
 # Fictional team. Images drawn by tools/make_demo_themes.py.
 name = "Jade Tide FC"
-description = "Sunny afternoon, teal and white."
-mode = "person_on_plate"
+description = "Sunny afternoon. Visitor restyled into a teal kit."
+mode = "full_frame"
 
 [generation]
-prompt = "a football player wearing a plain teal and white striped jersey with no logos, athletic, sunny afternoon stadium, photorealistic, detailed face"
-negative_prompt = "deformed hands, extra limbs"
-strength = 0.45
+prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain teal and white football jersey with no logos and no crest, standing in a sunny football stadium, photorealistic, cinematic"
+negative_prompt = "deformed hands, extra fingers, extra limbs, suit, jacket, hoodie, indoor room, office, green screen, logo, crest, text, watermark"
+strength = 0.7
+guidance_scale = 1.0
 seed = 7
 steps = 2
 controls = ["pose"]
 
+[[generation.controlnet]]
+kind = "pose"
+weight = 0.8
+
 [look]
 tint = [20, 150, 140]
-tint_strength = 0.08
+tint_strength = 0.06
 feather_px = 6
+rim_light = 0.0
