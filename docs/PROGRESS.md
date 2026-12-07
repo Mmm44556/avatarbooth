@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-35.b booth 吃滿 CPU：安全分類器執行緒  [~]
+- 做了什麼：`OnnxNsfwChecker` 的 ORT session 限 2 條 intra-op、1 條 inter-op、關閉 spinning（ORT 不看 OMP_NUM_THREADS，預設用全部核心且推論間空轉）。啟動時印出實際 provider（CUDA EP 載不到時會靜默退回 CPU）。
+- 量測數字：Mac passthrough 1920×1080 booth 本身（不含真 vision）約 13 ms/幀，非吃滿 CPU 的主因。Windows 實測待做。
+- 下一輪注意事項：Windows 啟動時看 `avb: safety classifier on ...`；若是 CPUExecutionProvider，裝 onnxruntime-gpu 與 cuDNN，或調高 `safety.every_n`。仍吃滿就用 `--hud` / `--log` 看 stages_ms，分辨是 vision（MediaPipe）還是 V2 server。
+
 ## 2026-12-07  T-35.b 橫式螢幕滿版  [~]
 - 做了什麼：16:9 螢幕上 9:16 內容左右大黑邊，且 1280×720 相機在直式下只用中間一條（人被切在邊緣）。`config.nvidia.example.toml` 改成 display 1920×1080、gen 672×384。主題加選用的 `background_landscape.png`／`overlay_landscape.png`，compositor 在寬 > 高時使用；`tools/make_demo_themes.py` 產生三個示範主題的橫式素材（直式素材位元不變）。
 - 量測數字：Mac passthrough 1920×1080 目視：滿版、底部隊名條與角框完整。`test_nvidia_example_config_is_valid` 改為檢查生成與顯示同方向，原本的失敗已修。

@@ -79,6 +79,12 @@ class OnnxNsfwChecker:
 
             opts = ort.SessionOptions()
             opts.log_severity_level = 3
+            # ORT ignores OMP_NUM_THREADS: by default it uses every core and its threads
+            # spin between runs, which pegs the CPU on a booth that also runs vision.
+            opts.intra_op_num_threads = 2
+            opts.inter_op_num_threads = 1
+            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
             avail = ort.get_available_providers()
             # CUDA when onnxruntime-gpu is installed; CoreML is slower than CPU for this
             # graph on the M4 (measured 292 vs 73 ms), so it is not preferred.
@@ -86,6 +92,9 @@ class OnnxNsfwChecker:
                 p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in avail
             ]
             session = ort.InferenceSession(str(model_path), opts, providers=prefs)
+            # CUDA EP falls back to CPU silently (e.g. cuDNN missing on Windows): say which
+            used = session.get_providers()[0] if session.get_providers() else "?"
+            print(f"avb: safety classifier on {used}", flush=True)
         self.session = session
         self.input_name = session.get_inputs()[0].name
         self.size = size
