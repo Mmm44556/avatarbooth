@@ -165,3 +165,51 @@ def test_open_source_dispatch(tmp_path: Path) -> None:
     assert isinstance(open_source(str(seq)), ImageSequenceSource)
     with pytest.raises(CaptureError, match="not found"):
         open_source(str(tmp_path / "nope.mp4"))
+
+
+class _LiveCap(_FakeCap):
+    """A camera that keeps producing numbered frames (value = frame number)."""
+
+    def __init__(self, frames: int = 1000, period_s: float = 0.002) -> None:
+        super().__init__(frames=frames)
+        self.n, self.period_s = 0, period_s
+
+    def read(self) -> tuple[bool, np.ndarray | None]:
+        import time
+
+        time.sleep(self.period_s)
+        if self.frames <= 0:
+            return False, None
+        self.frames -= 1
+        self.n += 1
+        return True, np.full((4, 4, 3), self.n % 256, np.uint8)
+
+
+def test_latest_only_returns_the_newest_frame_and_sets_buffer() -> None:
+    """T-95: a slow consumer gets the newest grabbed frame, not the next queued one."""
+    import time
+
+    cap = _LiveCap()
+    src = WebcamSource(0, fourcc="MJPG", capture_factory=lambda i: cap, latest_only=True)
+    try:
+        assert cap.props[cv2.CAP_PROP_BUFFERSIZE] == 1
+        assert cap.props[cv2.CAP_PROP_FOURCC] == cv2.VideoWriter_fourcc(*"MJPG")
+        first = src.read()
+        time.sleep(0.1)  # the consumer is busy; the camera keeps going
+        second = src.read()
+        assert (first[0], second[0]) == (0, 1)  # ids stay consecutive
+        assert int(second[2][0, 0, 0]) - int(first[2][0, 0, 0]) > 5  # frames were skipped
+        assert src.overwritten > 5
+    finally:
+        src.close()
+    assert cap.released
+
+
+def test_latest_only_reports_disconnect() -> None:
+    src = WebcamSource(0, capture_factory=lambda i: _LiveCap(frames=2), latest_only=True)
+    try:
+        with pytest.raises(CaptureError, match="stopped delivering"):
+            for _ in range(5):
+                src.read()
+    finally:
+        src.close()

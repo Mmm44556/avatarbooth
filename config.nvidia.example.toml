@@ -10,6 +10,8 @@ output = "window"
 width = 1280
 height = 720
 fps = 30
+# fourcc = "MJPG"          # if the camera only does 1080p30 / 720p30 compressed
+# latest_only = true       # grab thread keeps only the newest frame (default)
 
 [vision]
 infer_max_side = 640

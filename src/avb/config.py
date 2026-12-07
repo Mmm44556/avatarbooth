@@ -35,6 +35,9 @@ class CameraConfig:
     exposure: float | None = None
     white_balance: int | None = None
     reconnect_s: float = 1.0  # retry interval after the camera is lost (T-81)
+    fourcc: str = ""  # e.g. "MJPG": 1080p30 over USB without the raw YUY2 bandwidth limit
+    # grab thread keeps only the newest frame (driver buffer 1): no stale queued frames
+    latest_only: bool = True
 
 
 @dataclass
@@ -249,6 +252,8 @@ class AppConfig:
             raise ConfigError("server.startup_s must be >= 30")
         if self.cutout.mask not in ("generated", "camera"):
             raise ConfigError("cutout.mask must be generated/camera")
+        if len(self.camera.fourcc) not in (0, 4):
+            raise ConfigError("camera.fourcc must be empty or 4 characters (e.g. MJPG)")
         if self.cutout.plate_every < 1:
             raise ConfigError("cutout.plate_every must be >= 1")
         if self.conditioning.follow_people not in ("auto", "on", "off"):

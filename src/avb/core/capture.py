@@ -187,7 +187,13 @@ def _camera_hint() -> str:
 
 class WebcamSource(_SourceBase):
     """Live camera via OpenCV. Applies resolution/fps and, if requested and supported,
-    manual exposure / white balance (avoids flicker from venue lighting)."""
+    manual exposure / white balance (avoids flicker from venue lighting).
+
+    T-95: the driver buffer is set to 1 frame where supported, ``fourcc`` (e.g. "MJPG")
+    avoids the bandwidth limit of raw YUY2 at 1080p, and ``latest_only`` runs a grab
+    thread that keeps only the newest frame (timestamped when grabbed): a slow consumer
+    gets the current picture, not one that waited in the driver queue.
+    """
 
     def __init__(
         self,
@@ -200,18 +206,27 @@ class WebcamSource(_SourceBase):
         white_balance: int | None = None,
         capture_factory: Callable[[int], Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        fourcc: str = "",
+        latest_only: bool = False,
     ) -> None:
         self.index = index
         self._cap = (capture_factory or cv2.VideoCapture)(index)
         if self._cap is None or not self._cap.isOpened():
             raise CaptureError(f"cannot open camera {index}: {_camera_hint()}")
+        self.unsupported: list[str] = []  # settings the driver refused (logged by caller)
+        if fourcc:  # before the size: some drivers only offer 1080p30 compressed
+            if len(fourcc) != 4:
+                raise CaptureError(f"camera fourcc must be 4 characters, got {fourcc!r}")
+            if not self._cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc)):
+                self.unsupported.append("fourcc")
         if width:
             self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         if height:
             self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
         if fps:
             self._cap.set(cv2.CAP_PROP_FPS, fps)
-        self.unsupported: list[str] = []  # settings the driver refused (logged by caller)
+        if latest_only and not self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1):
+            self.unsupported.append("buffersize")
         if manual_exposure:
             if not self._cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25):  # V4L2 "manual" value
                 self.unsupported.append("auto_exposure")
@@ -225,17 +240,53 @@ class WebcamSource(_SourceBase):
         self._clock = clock
         self._t0 = clock()
         self._frame_id = 0
+        self.overwritten = 0  # latest_only: grabbed frames nobody read (were not stale)
+        self._grabbed: tuple[float, np.ndarray] | None = None
+        self._grab_error: str | None = None
+        self._cond = threading.Condition()
+        self._stop = threading.Event()
+        self._grabber: threading.Thread | None = None
+        if latest_only:
+            self._grabber = threading.Thread(target=self._grab, name="avb-cam", daemon=True)
+            self._grabber.start()
+
+    def _grab(self) -> None:
+        while not self._stop.is_set():
+            ok, frame = self._cap.read()
+            t = self._clock()
+            with self._cond:
+                if not ok or frame is None:
+                    self._grab_error = "stopped delivering frames (disconnected?)"
+                    self._cond.notify_all()
+                    return
+                if self._grabbed is not None:
+                    self.overwritten += 1
+                self._grabbed = (t, frame)
+                self._cond.notify_all()
 
     def read(self) -> Frame | None:
-        ok, frame = self._cap.read()
-        if not ok or frame is None:
-            raise CaptureError(f"camera {self.index} stopped delivering frames (disconnected?)")
-        ts_ms = int(round((self._clock() - self._t0) * 1000.0))
+        if self._grabber is not None:
+            with self._cond:
+                while self._grabbed is None and self._grab_error is None:
+                    self._cond.wait(0.5)
+                if self._grabbed is None:
+                    raise CaptureError(f"camera {self.index} {self._grab_error}")
+                t, frame = self._grabbed
+                self._grabbed = None
+        else:
+            ok, frame = self._cap.read()
+            if not ok or frame is None:
+                raise CaptureError(f"camera {self.index} stopped delivering frames (disconnected?)")
+            t = self._clock()
+        ts_ms = int(round((t - self._t0) * 1000.0))
         fid = self._frame_id
         self._frame_id += 1
         return fid, ts_ms, _bgr_to_rgb(frame)
 
     def close(self) -> None:
+        self._stop.set()
+        if self._grabber is not None:
+            self._grabber.join(2.0)
         self._cap.release()
 
 
@@ -321,12 +372,14 @@ def open_source(
     ``camera`` is an optional object with CameraConfig fields (width, height, fps, ...).
     """
     if spec.isdigit():
-        kw = {}
+        kw: dict[str, Any] = {"latest_only": True}
         if camera is not None:
             kw = {
                 k: getattr(camera, k)
                 for k in ("width", "height", "fps", "manual_exposure", "exposure", "white_balance")
             }
+            kw["fourcc"] = str(getattr(camera, "fourcc", ""))
+            kw["latest_only"] = bool(getattr(camera, "latest_only", True))
         retry = float(getattr(camera, "reconnect_s", 1.0)) if camera is not None else 1.0
         return ReconnectingSource(lambda: WebcamSource(int(spec), **kw), retry_s=retry)
     path = Path(spec)

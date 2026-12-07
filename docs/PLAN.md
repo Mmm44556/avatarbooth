@@ -261,7 +261,7 @@
 - 做什麼：`gen.v2_pace`（預設 false，維持「新解碼立即顯示」）：開啟時一個 chunk 的幀平均分配在 GPU 的 chunk 間隔內，最多多一個 chunk 的延遲。
 - 驗收：開啟時同一 chunk 的幀不會在一個間隔內連續 pop；關閉時行為與現在相同；`[HUMAN][CUDA]` A/B 目視決定預設。
 
-### [ ] T-95 相機只保留最新幀（M6、C10）
+### [~] T-95 相機只保留最新幀（M6、C10）
 - deps：T-10
 - 做什麼：WebcamSource 設 `CAP_PROP_BUFFERSIZE=1`、可選 `camera.fourcc`（例如 MJPG）；即時模式用獨立抓幀執行緒只保留最新一幀，時間戳在抓到時記錄。
 - 驗收：處理比相機慢時拿到的是最新幀（假 VideoCapture 測試）；不支援的屬性記入 `unsupported`；`[HUMAN]` 拍碼錶比較延遲。

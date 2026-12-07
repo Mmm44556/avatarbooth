@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-95 相機只保留最新幀  [~]
+- 做了什麼：`WebcamSource(latest_only=True)`：獨立的 `avb-cam` 執行緒不停抓幀，只保留最新一張，時間戳在抓到時記錄；`read()` 等到有新幀就回傳最新的，被覆蓋的幀數記在 `overwritten`；抓幀失敗時 `read()` 丟 `CaptureError`，`ReconnectingSource` 照常重連。同時把驅動緩衝設成 1（不支援記入 `unsupported`）。`camera.fourcc`（例如 MJPG）在設定解析度前套用。`camera.latest_only` 預設 true（`open_source` 現場路徑）；直接建構 `WebcamSource` 時預設 false，既有測試不受影響。來源：總報告 M6、C10。
+- 量測數字：Mac 單元測試通過（假相機：忙碌的消費者拿到最新幀）。實際省下的延遲 ⚠️ 尚未實測（依相機與驅動，推算 0–100 ms）。
+- 下一輪注意事項：`[HUMAN]` 拍螢幕上的碼錶比較 `camera.latest_only = true/false` 的延遲；1080p 相機掉幀時試 `camera.fourcc = "MJPG"`。
+
 ## 2026-12-07  T-94 V2 輸出節奏開關  [~]
 - 做了什麼：`gen.v2_pace`（預設 false，行為與現在相同：新解碼立即顯示、每次呼叫換下一張）。開啟時，一個 chunk 的幀依「chunk 間隔 ÷ 幀數」（EMA，限 5–250 ms）平均顯示，新 chunk 到了仍丟掉沒播完的舊幀，所以最多晚一個 chunk。範本加了註解。來源：總報告 M1、D1（6 份都指出「4 幀連發後停住」）。
 - 量測數字：Mac 單元測試通過。體感與實際延遲代價 ⚠️ 尚未實測（推算約多 100–140 ms）。
