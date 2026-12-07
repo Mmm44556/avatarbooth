@@ -57,7 +57,10 @@ def test_nvidia_example_config_is_valid() -> None:
     from avb.config import load_config
 
     cfg = load_config(str(ROOT / "config.nvidia.example.toml"))
-    assert cfg.gen.transport == "shm" and (cfg.gen.width, cfg.gen.height) == (512, 896)
+    assert cfg.gen.transport == "shm" and (cfg.gen.width, cfg.gen.height) == (672, 384)
+    # generation and display share an orientation (672x384 vs 16:9 crops under 2 %)
+    gen_ar = cfg.gen.width / cfg.gen.height
+    assert abs(gen_ar - cfg.display.width / cfg.display.height) < 0.05
     assert json.dumps(cfg.gen.__dict__)  # plain values
 
 

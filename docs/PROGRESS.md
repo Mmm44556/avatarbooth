@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-35.b 橫式螢幕滿版  [~]
+- 做了什麼：16:9 螢幕上 9:16 內容左右大黑邊，且 1280×720 相機在直式下只用中間一條（人被切在邊緣）。`config.nvidia.example.toml` 改成 display 1920×1080、gen 672×384。主題加選用的 `background_landscape.png`／`overlay_landscape.png`，compositor 在寬 > 高時使用；`tools/make_demo_themes.py` 產生三個示範主題的橫式素材（直式素材位元不變）。
+- 量測數字：Mac passthrough 1920×1080 目視：滿版、底部隊名條與角框完整。`test_nvidia_example_config_is_valid` 改為檢查生成與顯示同方向，原本的失敗已修。
+- 下一輪注意事項：Windows 上 `config.toml` 不會被 setup 覆蓋，要手動改 `[gen] width = 672, height = 384` 與 `[display] width = 1920, height = 1080`。上 9:16 LED 牆時改回 384×672／1080×1920。Wan 原生是 832×480 橫式，GPU 有餘裕可試。
+
 ## 2026-12-07  T-35.b V2 畫面停在第一次生成（卡死）＋降延遲  [~]
 - 做了什麼：V2 不再無聲卡住。GPU 執行緒整圈包 try/except，不會死掉；已餵 chunk 卻 `gen.v2_stall_s`（3 s）沒輸出（例外、一直回 None、執行緒死）→ `generate()` 拋 `GenerationError` 並重設串流（re-prepare）。booth `GenWorker` 也攔非 GenerationError（之前會讓 worker 死掉、`latest()` 永遠同一張、看門狗不觸發）。`health()` 加 `chunks_in/out`、`none_chunks`、`chunk_errors`、`dropped_in`、`stall_resets`、`gpu_fps`、`last_output_age_s`。
 - 效能：相機依 PTS 降頻到 `gen.v2_fps`（16），30 fps 相機約省一半 GPU 工作；GPU 落後時只取最新幀（舊輸入丟掉，不排隊，輸入緩衝上限從 hold+4·cs 降到 2·(cs+1)）；播放速度跟實測 GPU 速率，佇列超過 hold+cs 時加速 25% 追上；`v2_delay_s` 預設 1.0 → 0.5；warm-up 的黑幀不再播給客人看。

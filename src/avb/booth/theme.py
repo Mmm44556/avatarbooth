@@ -33,6 +33,8 @@ Schema (unknown keys and wrong types are errors; paths are relative to the theme
     background = "background.png"        # required in person_on_plate mode
     overlay = "overlay.png"              # optional RGBA frame, drawn last
     preview = "preview.png"              # optional menu thumbnail
+    background_landscape = "background_landscape.png"  # optional, used when output w > h
+    overlay_landscape = "overlay_landscape.png"        # optional, used when output w > h
 
 Brand safety: ``themes/_blocklist.txt`` (one term per line, ``#`` comments, maintained by
 a human) lists real brands / clubs / players. A theme fails validation when any term
@@ -91,6 +93,9 @@ class Theme:
     overlay: np.ndarray | None  # (H, W, 4) uint8 RGBA
     preview: np.ndarray | None
     description: str = ""
+    # landscape variants (output wider than tall); None -> the portrait asset is cover-cropped
+    background_landscape: np.ndarray | None = None
+    overlay_landscape: np.ndarray | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -113,7 +118,13 @@ _SCHEMA: dict[str, Any] = {
         "lora": list,
     },
     "look": {"tint": list, "tint_strength": float, "feather_px": int, "rim_light": float},
-    "layout": {"background": str, "overlay": str, "preview": str},
+    "layout": {
+        "background": str,
+        "overlay": str,
+        "preview": str,
+        "background_landscape": str,
+        "overlay_landscape": str,
+    },
 }
 _REQUIRED = ("name", "generation.prompt")
 
@@ -339,6 +350,8 @@ def load_theme(
         overlay=image("overlay", True, False),
         preview=image("preview", False, False),
         description=data.get("description", ""),
+        background_landscape=image("background_landscape", False, False),
+        overlay_landscape=image("overlay_landscape", True, False),
     )
 
 

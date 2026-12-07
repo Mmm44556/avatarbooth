@@ -73,13 +73,13 @@ def _vgrad(h: int, w: int, top: tuple[int, int, int], bottom: tuple[int, int, in
     return np.repeat(img, w, axis=1).astype(np.uint8)
 
 
-def background(d: Demo) -> np.ndarray:
-    horizon = int(H * 0.55)
-    img = _vgrad(H, W, d.sky_top, d.sky_bottom)
+def background(d: Demo, w: int = W, h: int = H) -> np.ndarray:
+    horizon = int(h * 0.55)
+    img = _vgrad(h, w, d.sky_top, d.sky_bottom)
     # stands: darker bands with a crowd-like dotted texture (deterministic)
     stands = _vgrad(
-        horizon - int(H * 0.30),
-        W,
+        horizon - int(h * 0.30),
+        w,
         tuple(c // 3 for c in d.primary),
         tuple(c // 2 for c in d.primary),
     )
@@ -88,25 +88,25 @@ def background(d: Demo) -> np.ndarray:
     cells = rng.integers(0, 4, (sh // 16 + 1, sw // 16 + 1), np.uint8) * 12  # crowd specks
     dots = np.kron(cells, np.ones((16, 16), np.uint8))[:sh, :sw, None]
     stands = cv2.add(stands, np.repeat(dots, 3, 2))
-    img[int(H * 0.30) : horizon] = stands
+    img[int(h * 0.30) : horizon] = stands
     # floodlights
-    for x in (W // 6, W * 5 // 6):
-        cv2.circle(img, (x, int(H * 0.22)), 28, (255, 250, 230), -1, cv2.LINE_AA)
+    for x in (w // 6, w * 5 // 6):
+        cv2.circle(img, (x, int(h * 0.22)), 28, (255, 250, 230), -1, cv2.LINE_AA)
         glow = np.zeros_like(img)
-        cv2.circle(glow, (x, int(H * 0.22)), 140, (90, 90, 70), -1, cv2.LINE_AA)
+        cv2.circle(glow, (x, int(h * 0.22)), 140, (90, 90, 70), -1, cv2.LINE_AA)
         img = cv2.add(img, cv2.GaussianBlur(glow, (0, 0), 50))
     # pitch with perspective stripes and lines
-    pitch = _vgrad(H - horizon, W, tuple(int(c * 0.8) for c in d.pitch), d.pitch)
+    pitch = _vgrad(h - horizon, w, tuple(int(c * 0.8) for c in d.pitch), d.pitch)
     for i in range(0, 12, 2):
-        y0 = int((H - horizon) * (i / 12) ** 1.6)
-        y1 = int((H - horizon) * ((i + 1) / 12) ** 1.6)
+        y0 = int((h - horizon) * (i / 12) ** 1.6)
+        y1 = int((h - horizon) * ((i + 1) / 12) ** 1.6)
         pitch[y0:y1] = cv2.add(pitch[y0:y1], (12, 18, 12, 0))
     img[horizon:] = pitch
     white = (235, 240, 235)
-    cv2.line(img, (0, horizon + 6), (W, horizon + 6), white, 4, cv2.LINE_AA)
-    cv2.line(img, (W // 2 - 60, horizon + 6), (W // 2 - 420, H), white, 4, cv2.LINE_AA)
-    cv2.line(img, (W // 2 + 60, horizon + 6), (W // 2 + 420, H), white, 4, cv2.LINE_AA)
-    cv2.ellipse(img, (W // 2, int(H * 0.80)), (330, 90), 0, 0, 360, white, 4, cv2.LINE_AA)
+    cv2.line(img, (0, horizon + 6), (w, horizon + 6), white, 4, cv2.LINE_AA)
+    cv2.line(img, (w // 2 - 60, horizon + 6), (w // 2 - 420, h), white, 4, cv2.LINE_AA)
+    cv2.line(img, (w // 2 + 60, horizon + 6), (w // 2 + 420, h), white, 4, cv2.LINE_AA)
+    cv2.ellipse(img, (w // 2, int(h * 0.80)), (330, 90), 0, 0, 360, white, 4, cv2.LINE_AA)
     return img
 
 
@@ -152,18 +152,18 @@ def _emblem(canvas: np.ndarray, d: Demo, c: tuple[int, int], r: int) -> None:
         cv2.fillPoly(canvas, [flame], col, cv2.LINE_AA)
 
 
-def overlay(d: Demo) -> np.ndarray:
+def overlay(d: Demo, w: int = W, h: int = H) -> np.ndarray:
     """Scoreboard-style frame: opaque bottom bar + badge, transparent everywhere else."""
-    ov = np.zeros((H, W, 4), np.uint8)
-    bar_y = H - 220
-    cv2.rectangle(ov, (40, bar_y), (W - 40, H - 60), (*d.primary, 230), -1, cv2.LINE_AA)
-    cv2.rectangle(ov, (40, bar_y), (W - 40, H - 60), (*d.secondary, 255), 4, cv2.LINE_AA)
+    ov = np.zeros((h, w, 4), np.uint8)
+    bar_y = h - 220
+    cv2.rectangle(ov, (40, bar_y), (w - 40, h - 60), (*d.primary, 230), -1, cv2.LINE_AA)
+    cv2.rectangle(ov, (40, bar_y), (w - 40, h - 60), (*d.secondary, 255), 4, cv2.LINE_AA)
     font = cv2.FONT_HERSHEY_DUPLEX
     (tw, th), _ = cv2.getTextSize(d.name, font, 2.0, 4)
     cv2.putText(
         ov,
         d.name,
-        (W // 2 - tw // 2 + 60, bar_y + 80 + th // 2),
+        (w // 2 - tw // 2 + 60, bar_y + 80 + th // 2),
         font,
         2.0,
         (*d.secondary, 255),
@@ -172,7 +172,7 @@ def overlay(d: Demo) -> np.ndarray:
     )
     _emblem(ov, d, (140, bar_y + 80), 70)
     # thin corner brackets at the top
-    for x0, sx in ((40, 1), (W - 40, -1)):
+    for x0, sx in ((40, 1), (w - 40, -1)):
         cv2.line(ov, (x0, 60), (x0 + sx * 160, 60), (*d.secondary, 255), 6, cv2.LINE_AA)
         cv2.line(ov, (x0, 60), (x0, 220), (*d.secondary, 255), 6, cv2.LINE_AA)
     return ov
@@ -199,6 +199,17 @@ def write(d: Demo, themes_dir: Path) -> None:
         [cv2.IMWRITE_PNG_COMPRESSION, 9],
     )
     cv2.imwrite(str(out / "preview.png"), cv2.cvtColor(preview(bg, ov), cv2.COLOR_RGB2BGR))
+    # landscape screens (w > h) use these instead of cover-cropping the portrait frame
+    cv2.imwrite(
+        str(out / "background_landscape.png"),
+        cv2.cvtColor(background(d, H, W), cv2.COLOR_RGB2BGR),
+        [cv2.IMWRITE_PNG_COMPRESSION, 9],
+    )
+    cv2.imwrite(
+        str(out / "overlay_landscape.png"),
+        cv2.cvtColor(overlay(d, H, W), cv2.COLOR_RGBA2BGRA),
+        [cv2.IMWRITE_PNG_COMPRESSION, 9],
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

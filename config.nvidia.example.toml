@@ -16,8 +16,8 @@ infer_max_side = 640
 num_poses = 1
 
 [gen]
-width = 384
-height = 672
+width = 672                  # landscape, same aspect as [display]; portrait LED: 384 x 672
+height = 384
 transport = "shm"            # same machine: shared memory, no copies over the socket
 acceleration = "xformers"    # stay on xformers until TRT import stubs land; do not install IP-Adapter
 # StreamDiffusionV2 prototype (D-34): run_booth.py --server-generator streamdiffusionv2
@@ -32,9 +32,9 @@ acceleration = "xformers"    # stay on xformers until TRT import stubs land; do 
 # v2_stall_s = 3.0         # no output this long although fed -> error + stream reset
 
 [display]
-width = 1080
-height = 1920                # content (9:16 LED wall). Window letterboxes onto the monitor;
-                             # it does not change Windows display resolution.
+width = 1920                 # content; match the screen's aspect or the window letterboxes.
+height = 1080                # 16:9 monitor fills the screen. 9:16 LED wall: 1080 x 1920 and
+                             # gen 384 x 672. Never changes the Windows display resolution.
 rotate = 0                   # 90 / 270 for a landscape screen mounted upright
 screen = 0
 

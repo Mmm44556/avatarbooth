@@ -197,3 +197,22 @@ def test_demo_themes_compose_at_output_resolution() -> None:
         out = c.compose(gen, mask)
         assert out.shape == (1920, 1080, 3) and out.dtype == np.uint8
         assert time.perf_counter() - t0 < 0.5
+
+
+def test_landscape_output_uses_landscape_assets() -> None:
+    import dataclasses
+
+    from avb.booth.theme import load_theme
+
+    theme = load_theme(ROOT / "themes" / "ember_foxes")
+    assert theme.overlay_landscape is not None and theme.background_landscape is not None
+    land = Compositor(192, 108, mirror=False)
+    land.set_theme(theme)
+    # the bottom bar of the landscape overlay is visible (a cover-cropped portrait one is not)
+    assert land._overlay_a is not None and land._overlay_a[-10].max() > 0.5
+    no_land = dataclasses.replace(theme, overlay_landscape=None, background_landscape=None)
+    land.set_theme(no_land)  # falls back to the portrait asset
+    assert land._overlay_a is not None and land._overlay_a[-10].max() < 0.5
+    port = Compositor(108, 192, mirror=False)
+    port.set_theme(theme)
+    assert port._overlay_a is not None and port._overlay_a[-15].max() > 0.5

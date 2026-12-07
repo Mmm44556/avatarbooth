@@ -132,11 +132,17 @@ class Compositor:
         """Cache the theme's assets at output resolution (once per theme switch)."""
         w, h = self.out_w, self.out_h
         self.theme = theme
-        self._plate = cover_resize(theme.background, w, h) if theme.background is not None else None
+        background, overlay = theme.background, theme.overlay
+        if w > h:  # landscape screen: a portrait frame cover-cropped would lose its edges
+            if theme.background_landscape is not None:
+                background = theme.background_landscape
+            if theme.overlay_landscape is not None:
+                overlay = theme.overlay_landscape
+        self._plate = cover_resize(background, w, h) if background is not None else None
         if theme.mode == "person_on_plate" and self._plate is None:
             raise ValueError(f"theme {theme.id!r}: person_on_plate needs a background")
-        if theme.overlay is not None:
-            ov = cover_resize(theme.overlay, w, h)
+        if overlay is not None:
+            ov = cover_resize(overlay, w, h)
             self._overlay_rgb = np.ascontiguousarray(ov[..., :3])
             self._overlay_a = ov[..., 3].astype(np.float32) / 255.0
             self._overlay_rows = row_spans(self._overlay_a)

@@ -166,13 +166,15 @@ theme.toml        # 名稱、prompt、negative_prompt、strength、controls、lo
 background.png    # 背景圖（自創；可用生成模型事先產生，但不得含真實品牌）
 overlay.png       # 疊加框（含透明通道），例如記分板樣式的底框
 preview.png       # 選單縮圖
+background_landscape.png / overlay_landscape.png  # 選用：橫式輸出（display 寬 > 高）時改用
 ```
 - 兩種合成模式（主題設定）：
   - `full_frame`：整張畫面都由生成模型產生（背景也是生成的）。示範主題用此模式。
   - `person_on_plate`：只取生成結果中的人像（用 `person_mask` 對應到生成座標），合成到 `background.png` 上；背景穩定、不閃爍。**預設此模式**。
 - 生成外觀：一律鏡頭 restyle（D-35）。img2img 起點是鏡頭畫面；主題只提供 prompt 與 strength。`generation.appearance = "character"` 已撤回，載入時會失敗。
 - 遮罩羽化、邊緣光（rim light）調整、整體調色（LUT 或簡單曲線），讓人和背景融合。
-- `overlay.png` 最後疊上。
+- `overlay.png` 最後疊上。橫式輸出優先用 `*_landscape.png`；沒有就把直式素材 cover 裁切（邊框會被裁掉）。
+- 生成解析度與 `display` 要同方向（例：16:9 螢幕用 gen 672×384、display 1920×1080；9:16 LED 用 384×672、1080×1920），否則視窗會加黑邊或裁掉大半。
 - 負面提示詞預設包含避免文字與標誌的詞（logo、text、watermark、brand 等），減少生成出看起來像真實品牌的標誌。
 
 ### 4.10 拍照（`booth/photo.py`）
