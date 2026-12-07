@@ -286,7 +286,7 @@
 - 做什麼：`tools/bench_v2.py`：依 PTS 以相機速率餵影片給 V2（本機或 remote），量只計新幀的 fps、幀間隔 p50/p95、最長定格、chunk ms、TTFF、sink refresh 次數；有 `nvidia-smi` 時取樣 GPU 使用率與顯存；跑 N 次取中位數，紀錄附設定。
 - 驗收：用假 pipeline 在 Mac 可跑並輸出 `reports/bench_v2.json`；`[CUDA]` 在 NVIDIA 主機跑出基準。
 
-### [ ] T-100 條件找不到時記錄、條件歷史依生成器決定（低）
+### [x] T-100 條件找不到時記錄、條件歷史依生成器決定（低）
 - deps：T-52
 - 做什麼：`_conds` 找不到來源幀時記 `cond_miss`；非 V2 生成器的 `COND_HISTORY` 縮小。
 - 驗收：log 出現 `cond_miss` 計數；SD1.5／Passthrough 只保留少量條件。

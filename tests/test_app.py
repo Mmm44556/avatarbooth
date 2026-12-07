@@ -591,3 +591,22 @@ def test_failed_build_closes_what_was_opened(monkeypatch, synthetic_dir: Path) -
     with pytest.raises(RuntimeError, match="no display"):
         BoothApp.from_config(cfg, source=VideoSource(fx.video, realtime=False))
     assert sorted(closed) == ["generator", "vision"]
+
+
+def test_cond_miss_is_logged_and_history_depends_on_path(
+    tmp_path: Path, synthetic_dir: Path
+) -> None:
+    """T-100: a result for a frame no longer kept is logged; frame generators keep few."""
+
+    class Old(PassthroughGenerator):
+        def generate(self, req: GenRequest) -> GenResult:
+            res = super().generate(req)
+            return GenResult(req.frame_id - 30, res.image, 0.0)  # far older than kept
+
+    app, log = _app(tmp_path, synthetic_dir, "enter_exit", gen=Old())
+    assert app._cond_history == 4  # passthrough: not the V2 restyle path
+    app.run()
+    app.close()
+    live = [r for r in _records(log) if r["state"] == "LIVE"]
+    assert live and all(r.get("cond_miss") for r in live)
+    assert app.cond_misses == len(live) and len(app._conds) <= 4

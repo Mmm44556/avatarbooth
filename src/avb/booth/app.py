@@ -51,6 +51,7 @@ ACTIVE = (State.LIVE, State.CONSENT, State.COUNTDOWN, State.CAPTURE, State.SHARE
 _STOP = object()
 STALL_TICK_S = 0.5
 COND_HISTORY = 48  # frames (~2 s): covers V2's chunk + pipeline lag
+COND_HISTORY_FRAME = 4  # frame-by-frame generators answer the request they were given
 IDLE_PROBE_S = 2.0
 
 
@@ -283,6 +284,9 @@ class BoothApp:
         # recent conditioning by frame id: a video generator (V2) returns decodes of older
         # camera frames, and the mask / camera background must come from that same frame
         self._conds: OrderedDict[int, Conditioned] = OrderedDict()
+        # only a video generator (V2, restyle path) returns decodes of older frames (T-100)
+        self._cond_history = COND_HISTORY if self.restyle_path else COND_HISTORY_FRAME
+        self.cond_misses = 0  # result for a frame no longer kept: fell back to the newest
         # the last composed output and what it was made from: a video generator slower than
         # the camera returns the same decode for several ticks; it is composed once (T-89)
         self._finish_key: tuple | None = None
@@ -360,7 +364,7 @@ class BoothApp:
         )
         info: dict[str, Any] = {}
         self._conds[fid] = cond
-        while len(self._conds) > COND_HISTORY:
+        while len(self._conds) > self._cond_history:
             self._conds.popitem(last=False)
         if self.worker is None:
             try:
@@ -374,7 +378,7 @@ class BoothApp:
             if res.pending:
                 info["gen_pending"] = True
                 return None, info
-            return self._finish(res, self._conds.get(res.frame_id, cond)), info
+            return self._finish(res, self._cond_for(res, cond, info)), info
         self.worker.submit(req, cond)
         stalled = self.worker.stalled_s()
         if stalled > self.watchdog_s:
@@ -397,7 +401,17 @@ class BoothApp:
         if res.pending:  # a video stream with no decode yet: keep the previous output
             info["gen_pending"] = True
             return None, info
-        return self._finish(res, self._conds.get(res.frame_id, ctx)), info
+        return self._finish(res, self._cond_for(res, ctx, info)), info
+
+    def _cond_for(self, res: GenResult, fallback: Conditioned, info: dict) -> Conditioned:
+        """The conditioning of the frame ``res`` was generated from; if it is no longer
+        kept, the fallback (mask / background may then be off by the lag) is logged."""
+        cond = self._conds.get(res.frame_id)
+        if cond is not None:
+            return cond
+        self.cond_misses += 1
+        info["cond_miss"] = True
+        return fallback
 
     def _reset_generation(self, stream: bool) -> dict[str, Any]:
         """New visitor: nothing of the previous one may show (T-86, privacy).

@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-100 條件找不到時記錄、條件歷史依生成器決定  [x]
+- 做了什麼：生成結果對應的來源幀已不在 `_conds` 時，改用最新一幀的條件並在該幀 log 記 `cond_miss`、累計 `BoothApp.cond_misses`（原本是靜默退回，遮罩與背景可能差了 V2 的延遲而沒人知道）。條件歷史只在 V2 restyle 路徑保留 48 幀，其他逐幀生成器保留 4 幀（少存約 44 份生成解析度影像與遮罩）。SPEC 4.4 已更新。來源：總報告第四節【低】、串流 R8、架構 R-12。
+- 量測數字：Mac 單元測試通過。
+- 下一輪注意事項：`[CUDA]` 現場 log 的 `cond_miss` 若常出現，代表 V2 延遲超過 48 幀，需加大 `COND_HISTORY`。
+
 ## 2026-12-07  T-99 V2 專用 bench  [~]
 - 做了什麼：`tools/bench_v2.py`（`make bench-v2`）。依 PTS 以相機速率把影片送進 V2（本機 `streamdiffusionv2`、`remote://` 伺服器，或 `--fake` 假管線），只計「新的」生成幀：TTFF、新幀 fps、幀間隔 p50/p95、最長定格、內容延遲（來源相機幀送出 → 對應的生成幀出現）、chunk ms p50/p95（health 每 0.5 s 取樣）、sink refresh／stall reset／chunk 錯誤／OOM 次數；有 `nvidia-smi` 時每 200 ms 取樣 GPU 使用率與顯存。每次 run 前 `reset_stream`（像新訪客），預設 3 次 × 60 s 取中位數，報告附 GPU 型號、解析度、步數、模式、taehv、pace 與 refresh 設定。輸出 `reports/bench_v2.json`。來源：總報告 H5、C14。
 - 量測數字：Mac `--fake`（270 ms/chunk 假管線，dry run，不是 GPU 數字）：新幀 11.1 fps、幀間隔 p50 35 ms／p95 198 ms（「4 幀連發後停住」）、內容延遲 p50 ≈ 720 ms。⚠️ 真實 V2 數字尚未實測。
