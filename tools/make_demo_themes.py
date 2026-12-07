@@ -110,68 +110,10 @@ def background(d: Demo, w: int = W, h: int = H) -> np.ndarray:
     return img
 
 
-def _emblem(canvas: np.ndarray, d: Demo, c: tuple[int, int], r: int) -> None:
-    """A fictional geometric badge (shield + simple motif), RGBA canvas."""
-    x, y = c
-    shield = np.array(
-        [[x - r, y - r], [x + r, y - r], [x + r, y + r // 3], [x, y + r], [x - r, y + r // 3]],
-        np.int32,
-    )
-    cv2.fillPoly(canvas, [shield], (*d.primary, 255), cv2.LINE_AA)
-    cv2.polylines(canvas, [shield], True, (*d.secondary, 255), 6, cv2.LINE_AA)
-    col = (*d.secondary, 255)
-    if d.emblem == "comet":
-        cv2.circle(canvas, (x + r // 4, y - r // 5), r // 4, col, -1, cv2.LINE_AA)
-        for k in range(3):
-            cv2.line(
-                canvas,
-                (x + r // 4 - 10, y - r // 5 + 10),
-                (x - r // 2 - k * 8, y + r // 3 + k * 12),
-                col,
-                5,
-                cv2.LINE_AA,
-            )
-    elif d.emblem == "wave":
-        xs = np.arange(x - r * 3 // 4, x + r * 3 // 4)
-        for k in range(2):
-            ys = y + k * r // 3 - r // 6 + (np.sin((xs - x) / r * 6.3) * r / 8).astype(int)
-            cv2.polylines(
-                canvas, [np.stack([xs, ys], 1).astype(np.int32)], False, col, 7, cv2.LINE_AA
-            )
-    else:  # flame
-        flame = np.array(
-            [
-                [x, y - r * 2 // 3],
-                [x + r // 3, y],
-                [x + r // 6, y + r // 2],
-                [x - r // 6, y + r // 2],
-                [x - r // 3, y],
-            ],
-            np.int32,
-        )
-        cv2.fillPoly(canvas, [flame], col, cv2.LINE_AA)
-
-
 def overlay(d: Demo, w: int = W, h: int = H) -> np.ndarray:
-    """Scoreboard-style frame: opaque bottom bar + badge, transparent everywhere else."""
+    """Thin corner brackets at the top, transparent everywhere else (no bottom banner:
+    the generated people and the background stay unobstructed)."""
     ov = np.zeros((h, w, 4), np.uint8)
-    bar_y = h - 220
-    cv2.rectangle(ov, (40, bar_y), (w - 40, h - 60), (*d.primary, 230), -1, cv2.LINE_AA)
-    cv2.rectangle(ov, (40, bar_y), (w - 40, h - 60), (*d.secondary, 255), 4, cv2.LINE_AA)
-    font = cv2.FONT_HERSHEY_DUPLEX
-    (tw, th), _ = cv2.getTextSize(d.name, font, 2.0, 4)
-    cv2.putText(
-        ov,
-        d.name,
-        (w // 2 - tw // 2 + 60, bar_y + 80 + th // 2),
-        font,
-        2.0,
-        (*d.secondary, 255),
-        4,
-        cv2.LINE_AA,
-    )
-    _emblem(ov, d, (140, bar_y + 80), 70)
-    # thin corner brackets at the top
     for x0, sx in ((40, 1), (w - 40, -1)):
         cv2.line(ov, (x0, 60), (x0 + sx * 160, 60), (*d.secondary, 255), 6, cv2.LINE_AA)
         cv2.line(ov, (x0, 60), (x0, 220), (*d.secondary, 255), 6, cv2.LINE_AA)

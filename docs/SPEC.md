@@ -115,6 +115,7 @@ class GenResult:
 
 ### 4.4 Conditioning（`booth/conditioning.py`）
 - 生成輸入裁切：依所有人的 bbox 聯集加邊界，裁切成生成解析度的長寬比；無人時用整個畫面。裁切框做時間平滑，避免畫面晃動。
+- 遮罩與相機背景取自生成結果所對應的那一幀（`GenResult.frame_id`；V2 回傳的是較舊相機幀的解碼，booth 保留最近 48 幀的 Conditioned 對應）。V2 restyle 路徑在有 `person_on_*` 主題時保留人像分割。
 - `conditioning.follow_people`（auto/on/off）：auto 在 V2 restyle 路徑關閉，固定用整個相機畫面（影片模型會把虛擬攝影機的平移縮放當成場景運動，加重殘影；人靠近時也會放得很大）。
 - 控制圖（依主題 `controls` 設定，可多個）：
   - `pose`：把 MediaPipe 33 點畫成 OpenPose 風格骨架圖（ControlNet openpose 用）。
@@ -170,7 +171,8 @@ preview.png       # 選單縮圖
 background_landscape.png / overlay_landscape.png  # 選用：橫式輸出（display 寬 > 高）時改用
 ```
 - 兩種合成模式（主題設定）：
-  - `full_frame`：整張畫面都由生成模型產生（背景也是生成的）。示範主題用此模式。
+  - `full_frame`：整張畫面都由生成模型產生（背景也是生成的）。
+  - `person_on_camera`：只取生成結果中的人像，合成到**生成來源那一幀的相機畫面**上（背景是現實）。示範主題用此模式。
   - `person_on_plate`：只取生成結果中的人像（用 `person_mask` 對應到生成座標），合成到 `background.png` 上；背景穩定、不閃爍。**預設此模式**。
 - 生成外觀：一律鏡頭 restyle（D-35）。img2img 起點是鏡頭畫面；主題只提供 prompt 與 strength。`generation.appearance = "character"` 已撤回，載入時會失敗。
 - 遮罩羽化、邊緣光（rim light）調整、整體調色（LUT 或簡單曲線），讓人和背景融合。

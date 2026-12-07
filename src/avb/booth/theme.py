@@ -4,7 +4,7 @@ Schema (unknown keys and wrong types are errors; paths are relative to the theme
 
     name = "Nebula Comets FC"            # required, display name
     description = ""
-    mode = "person_on_plate"             # | "full_frame"
+    mode = "person_on_plate"             # | "person_on_camera" | "full_frame"
 
     [generation]
     prompt = "..."                       # required
@@ -62,7 +62,9 @@ else:  # pragma: no cover
     import tomli as tomllib
 
 BRAND_SAFE_NEGATIVE = "logo, text, watermark, brand, signature, sponsor, emblem, crest"
-MODES = ("person_on_plate", "full_frame")
+# person_on_plate: generated people over background.png; person_on_camera: generated
+# people over the real camera background; full_frame: the whole generated image
+MODES = ("person_on_plate", "person_on_camera", "full_frame")
 APPEARANCES = ("camera",)
 CONTROL_KINDS = ("pose", "canny", "depth")
 TEXT_SUFFIXES = (".toml", ".txt", ".md")

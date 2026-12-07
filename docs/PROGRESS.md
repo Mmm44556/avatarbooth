@@ -12,6 +12,14 @@
 
 ---
 
+## 2026-12-07  T-35.b 只生成人物（背景用現實／自訂）＋修 V2 殘影＋拿掉底部隊名條  [~]
+- 做了什麼：
+  - 殘影：V2 把 prepare 後最前面 3 幀永久當 attention sink（上游 `num_sink_tokens: 3`），只有 prepare 會清。我們熱身用黑幀且沒重新 prepare → sink 是黑幀＋開場內容，舊畫面一直混進來。改為熱身後重新 prepare；場景與 sink 幀差異（縮圖變化像素比例 > `v2_refresh_changed` 0.25）連續 3 個 chunk 時自動重新 prepare（最多每 `v2_refresh_min_s` 4 s 一次，期間畫面停在最後一張）。
+  - 只生成人物：新主題模式 `person_on_camera`（生成人像貼回現實相機背景），`person_on_plate` 用自訂 background(_landscape).png。V2 路徑在有 cutout 主題時保留人像分割。V2 結果帶來源相機幀 id，booth 保留最近 48 幀 Conditioned，遮罩與背景取自同一幀，人移動時切邊不會錯位。三個示範主題改為 `person_on_camera`。
+  - UI：示範主題的 overlay 拿掉底部隊名條（只留上方角框）。
+- 量測數字：Mac 測試通過；GPU 上的 V2 數據（上一輪）：chunk 4 in → 4 out、260–290 ms/chunk、顯示 13–16 fps。
+- 下一輪注意事項：人像分割會回到 CPU 負載（MediaPipe selfie）。現實背景是生成解析度的相機畫面放大，會比原相機糊；要清楚可再改成用原解析度相機幀。伺服器 log 的 `sink refreshes` 次數過多（站著不動也一直刷新）就調高 `v2_refresh_changed`。
+
 ## 2026-12-07  T-35.b V2 不再跟著人裁切放大  [~]
 - 做了什麼：生成輸入原本是「所有人 bbox＋15% 邊界」的虛擬攝影機；人靠近時只框到頭肩，畫面放很大，且裁切框隨人移動。新增 `conditioning.follow_people`（auto/on/off），auto 在 V2 restyle 路徑固定用整個相機畫面。
 - 量測數字：Mac 單元測試通過；CUDA 目視待測。

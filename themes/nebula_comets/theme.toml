@@ -2,7 +2,7 @@
 # Camera img2img: the visitor's face and pose, clothes and venue redrawn (D-01).
 name = "Nebula Comets FC"
 description = "Night match. Visitor restyled into a navy kit under floodlights."
-mode = "full_frame"
+mode = "person_on_camera"  # generated people over the real camera background
 
 [generation]
 prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain navy blue football jersey with no logos and no crest, standing in a crowded football stadium at night, floodlights, cinematic"

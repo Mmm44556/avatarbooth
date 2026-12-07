@@ -194,7 +194,7 @@ def test_demo_themes_compose_at_output_resolution() -> None:
     for tid in lib.ids:
         c.set_theme(lib.get(tid))
         t0 = time.perf_counter()
-        out = c.compose(gen, mask)
+        out = c.compose(gen, mask, camera=gen)
         assert out.shape == (1920, 1080, 3) and out.dtype == np.uint8
         assert time.perf_counter() - t0 < 0.5
 
@@ -208,11 +208,29 @@ def test_landscape_output_uses_landscape_assets() -> None:
     assert theme.overlay_landscape is not None and theme.background_landscape is not None
     land = Compositor(192, 108, mirror=False)
     land.set_theme(theme)
-    # the bottom bar of the landscape overlay is visible (a cover-cropped portrait one is not)
-    assert land._overlay_a is not None and land._overlay_a[-10].max() > 0.5
+    # the top corner brackets of the landscape overlay are visible; a cover-cropped
+    # portrait overlay loses them
+    assert land._overlay_a is not None and land._overlay_a[5:8, 3:20].max() > 0.5
     no_land = dataclasses.replace(theme, overlay_landscape=None, background_landscape=None)
     land.set_theme(no_land)  # falls back to the portrait asset
-    assert land._overlay_a is not None and land._overlay_a[-10].max() < 0.5
+    assert land._overlay_a is not None and land._overlay_a[5:8, 3:20].max() < 0.5
     port = Compositor(108, 192, mirror=False)
     port.set_theme(theme)
-    assert port._overlay_a is not None and port._overlay_a[-15].max() > 0.5
+    assert port._overlay_a is not None and port._overlay_a[5:8, 3:20].max() > 0.5
+
+
+def test_person_on_camera_keeps_the_real_background() -> None:
+    """Only the people are generated: everywhere else shows the camera image."""
+    theme = _theme("person_on_camera", feather=0)
+    c = Compositor(OW, OH, mirror=False)
+    c.set_theme(theme)
+    gh, gw = OH // 4, OW // 4
+    gen = np.full((gh, gw, 3), 250, np.uint8)  # "stadium" the model drew everywhere
+    cam = np.full((gh, gw, 3), 40, np.uint8)  # the real room
+    mask = np.zeros((gh, gw), np.float32)
+    mask[gh // 4 : 3 * gh // 4, gw // 3 : 2 * gw // 3] = 1.0  # the person
+    out = c.compose(gen, mask, camera=cam)
+    assert out[5, 5].max() < 60  # background: the camera, not the generated scene
+    assert out[OH // 2, OW // 2].min() > 200  # person: generated
+    with pytest.raises(ValueError, match="camera"):
+        c.compose(gen, mask)

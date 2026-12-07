@@ -279,3 +279,60 @@ def test_null_output_counts_frames() -> None:
     out = open_output("null")
     assert isinstance(out, NullOutput)
     assert out.write(np.zeros((4, 4, 3), np.uint8), 0) == [] and out.frames == 1
+
+
+def test_mask_and_background_come_from_the_generated_frame(
+    tmp_path: Path, synthetic_dir: Path
+) -> None:
+    """A video generator returns decodes of older camera frames (V2): compose with that
+    frame's mask / camera image, or the cutout lags the generated person."""
+
+    class Lagging:
+        def __init__(self) -> None:
+            self.inner = PassthroughGenerator()
+            self.seen: list[int] = []
+            self.returned: list[int] = []
+
+        def load_theme(self, theme: ThemeParams) -> None:
+            self.inner.load_theme(theme)
+
+        def generate(self, req: GenRequest) -> GenResult:
+            self.seen.append(req.frame_id)
+            src = self.seen[-4] if len(self.seen) >= 4 else req.frame_id
+            self.returned.append(src)
+            res = self.inner.generate(req)
+            return GenResult(src, res.image, res.latency_ms, False)
+
+        def warmup(self) -> None:
+            pass
+
+        def health(self) -> dict:
+            return {"ok": True}
+
+        def close(self) -> None:
+            pass
+
+    gen = Lagging()
+    app, _log = _app(tmp_path, synthetic_dir, gen=gen)
+    conds: dict[int, object] = {}
+    used: list[tuple[object, object]] = []
+    real_cond, real_compose = app.conditioner.__call__, app.compositor.compose
+
+    def cond_spy(rgb, vis):
+        c = real_cond(rgb, vis)
+        conds[vis.frame_id] = c
+        return c
+
+    def compose_spy(gen, mask, camera=None):
+        used.append((mask, camera))
+        return real_compose(gen, mask, camera=camera)
+
+    app.conditioner = cond_spy  # type: ignore[assignment]
+    app.compositor.compose = compose_spy  # type: ignore[method-assign]
+    app.run(max_frames=40)
+    app.close()
+    masks = {id(c.mask): fid for fid, c in conds.items()}  # type: ignore[attr-defined]
+    cams = {id(c.image): fid for fid, c in conds.items()}  # type: ignore[attr-defined]
+    assert len(used) == len(gen.returned) and gen.returned != gen.seen
+    assert [masks[id(m)] for m, _c in used] == gen.returned
+    assert [cams[id(c)] for _m, c in used] == gen.returned

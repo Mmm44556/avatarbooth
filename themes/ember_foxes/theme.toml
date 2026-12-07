@@ -1,7 +1,7 @@
 # Fictional team. Images drawn by tools/make_demo_themes.py.
 name = "Ember Foxes FC"
 description = "Dusk derby. Visitor restyled into an orange kit."
-mode = "full_frame"
+mode = "person_on_camera"  # generated people over the real camera background
 
 [generation]
 prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain orange and black football jersey with no logos and no crest, standing in a football stadium at dusk, warm floodlights, cinematic"

@@ -25,6 +25,7 @@ import queue
 import sys
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,7 @@ RSS_EVERY = 30
 ACTIVE = (State.LIVE, State.CONSENT, State.COUNTDOWN, State.CAPTURE, State.SHARE)
 _STOP = object()
 STALL_TICK_S = 0.5
+COND_HISTORY = 48  # frames (~2 s): covers V2's chunk + pipeline lag
 IDLE_PROBE_S = 2.0
 
 
@@ -255,6 +257,9 @@ class BoothApp:
         self._capture_t: dict[int, float] = {}
         self._last_ts = 0
         self._stall_since: float | None = None
+        # recent conditioning by frame id: a video generator (V2) returns decodes of older
+        # camera frames, and the mask / camera background must come from that same frame
+        self._conds: OrderedDict[int, Conditioned] = OrderedDict()
         self.rss_mb: list[float] = []  # sampled every RSS_EVERY frames (T-81 memory watch)
         self.mem_mb: list[float] = []  # same instants, mem_mb() (the metric soak judges)
         self._consent = False  # set by CONSENT->COUNTDOWN, cleared after the capture
@@ -325,6 +330,9 @@ class BoothApp:
             self.theme.params.params_version,
         )
         info: dict[str, Any] = {}
+        self._conds[fid] = cond
+        while len(self._conds) > COND_HISTORY:
+            self._conds.popitem(last=False)
         if self.worker is None:
             try:
                 res = self.gen.generate(req)
@@ -334,7 +342,7 @@ class BoothApp:
                 return None, info
             self.gen_healthy = True
             info.update(gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped)
-            return self._finish(res, cond), info
+            return self._finish(res, self._conds.get(res.frame_id, cond)), info
         self.worker.submit(req, cond)
         stalled = self.worker.stalled_s()
         if stalled > self.watchdog_s:
@@ -354,7 +362,7 @@ class BoothApp:
         info.update(
             gen_frame=res.frame_id, gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped
         )
-        return self._finish(res, ctx), info
+        return self._finish(res, self._conds.get(res.frame_id, ctx)), info
 
     def _finish(self, res: GenResult, cond: Conditioned) -> np.ndarray:
         image = res.image
@@ -373,8 +381,9 @@ class BoothApp:
                     self.stabilizer.reset()
         t0 = self.clock()
         stable = self.stabilizer(image, cond.image)
+        # person_on_camera: real background = the camera frame this generation came from
         t1 = self.clock()
-        out = self.compositor.compose(stable, cond.mask)
+        out = self.compositor.compose(stable, cond.mask, camera=cond.image)
         self._t_temporal, self._t_compose = (t1 - t0) * 1000, (self.clock() - t1) * 1000
         return out
 
@@ -704,11 +713,16 @@ class BoothApp:
         side = cfg.vision.infer_max_side
         if restyle and (side == 0 or side > 640):
             side = 640
+        # V2 restyle skips segmentation, unless a theme composites the generated people
+        # over a background (person_on_plate / person_on_camera): that needs the mask
+        cutout = any(themes.get(t).mode != "full_frame" for t in themes.ids)
+        if restyle and cutout:
+            print("avb: person cutout themes present: segmentation stays on", flush=True)
         vision = Vision.from_config(
             cfg.vision,
             cfg.models_dir,
             cfg.gestures,
-            segment=not restyle,
+            segment=not restyle or cutout,
             infer_max_side=side,
         )
         generator = create_generator(cfg.generator, cfg.gen, cfg.models_dir)

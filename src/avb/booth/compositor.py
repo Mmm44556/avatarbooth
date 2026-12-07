@@ -206,8 +206,13 @@ class Compositor:
         img[y0:y1, x0:x1] = roi
         return img, alpha
 
-    def compose(self, gen: np.ndarray, mask: np.ndarray) -> np.ndarray:
-        """(out_h, out_w, 3) uint8 RGB output frame."""
+    def compose(
+        self, gen: np.ndarray, mask: np.ndarray, camera: np.ndarray | None = None
+    ) -> np.ndarray:
+        """(out_h, out_w, 3) uint8 RGB output frame.
+
+        ``camera``: the camera crop the generation came from (generation resolution);
+        the background of ``person_on_camera`` themes."""
         img, alpha = self.person_layer(gen, mask)
         w, h = self.out_w, self.out_h
         assert self.theme is not None
@@ -216,7 +221,14 @@ class Compositor:
             if out is img:
                 out = out.copy()
         else:
-            out = self._plate.copy()  # type: ignore[union-attr]
+            if self.theme.mode == "person_on_camera":
+                if camera is None:
+                    raise ValueError("person_on_camera needs the camera image")
+                cam = cv2.flip(camera, 1) if self.mirror else camera
+                out = self.upscale(cam, w, h)
+                out = out.copy() if out is cam else out
+            else:
+                out = self._plate.copy()  # type: ignore[union-attr]
             box = bbox(alpha)
             if box is not None:
                 # work only on the people's bounding box (output pixels), 1 px margin
