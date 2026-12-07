@@ -133,7 +133,7 @@ class Generator(Protocol):
 - `PassthroughGenerator`（Mac/CI）：OpenCV 卡通化濾鏡 + 依主題調色，模擬延遲參數，讓整條管線可測。
 - `StreamDiffusionGenerator`（CUDA，T-30～T-34）。
 - `RemoteGenerator`：透過 ZeroMQ 連到 `avb-server`（任何一種實作都可以在伺服器端）。
-- `StreamDiffusionV2Generator`（實驗，T-35）：影片擴散版本，時間一致性較好但較吃顯卡；只有在 T-35 實測達標才考慮切換。
+- `StreamDiffusionV2Generator`（實驗，T-35）：影片擴散版本，時間一致性較好但較吃顯卡；只有在 T-35 實測達標才考慮切換。`gen.v2_delay_s`（預設 2 秒）讓 GPU 在背景消化 chunk，畫面延遲播出，避免單次 generate 卡住。
 
 ### 4.6 StreamDiffusion 後端（`gen/streamdiffusion_backend.py`）
 - 使用 StreamDiffusion（Apache-2.0）或其維護中的分支（例如 Daydream 的分支，需確認授權並記錄）。以實際安裝版本的 API 為準。

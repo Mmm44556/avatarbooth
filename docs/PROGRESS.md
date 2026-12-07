@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-35.b V2 播出延遲（GPU 執行緒）  [~]
+- 做了什麼：`gen.v2_delay_s` 預設 2 秒。>0 時獨立 GPU 執行緒消化 chunk，`generate()` 只進佇列並以 `delay_s × fps` 幀緩衝再播（約 16 fps 步進）。輸入過長丟最舊幀；輸出過長時 worker 背壓。`v2_delay_s = 0` 維持同步路徑。D-34 已補這條。
+- 量測數字：Mac 上 fake pipeline（慢 chunk 不擋 generate；hold 滿才出 restyle）。CUDA fps / 實機延遲待 NVIDIA。
+- 問題與處理：Windows 沒有 triton 仍然較慢；延遲換的是 GPU 利用率與「準備中」誤判，不是模型本身變快。
+- 下一輪注意事項：NVIDIA 上 `git pull` 後重開 **A**（設定在載模時讀）。`config.toml` 可加 `v2_delay_s = 2.0`（預設已是 2）。看 HUD fps 與動作是否晚約 2 秒。
+
 ## 2026-12-07  T-35.b StreamDiffusionV2 轉接器  [~]
 - 做了什麼：`StreamDiffusionV2Generator`（`src/avb/gen/streamdiffusion_v2.py`）。booth 仍是逐幀；V2 以 chunk 跑，未滿 chunk 沿用上一張解碼。`create_generator("streamdiffusionv2")`，不包相似度過濾。`theme.strength` 對到 `noise_scale`。pose ControlNet 不送進 V2。D-34：僅內部原型，CausVid 商用疑慮仍在。
 - 量測數字：Mac 上 fake pipeline 單元測試。CUDA fps / flicker 待 NVIDIA（Linux）裝獨立 venv 後量。

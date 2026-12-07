@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import numpy as np
@@ -114,7 +115,13 @@ def test_factory_needs_config_and_skips_similarity(tmp_path: Path, monkeypatch) 
     monkeypatch.setattr("avb.gen.streamdiffusion_v2._default_pipeline_factory", lambda _c: pipe)
     g = create_generator(
         "streamdiffusionv2",
-        GenConfig(v2_checkpoint=str(ckpt), similarity_filter=True, width=8, height=16),
+        GenConfig(
+            v2_checkpoint=str(ckpt),
+            similarity_filter=True,
+            width=8,
+            height=16,
+            v2_delay_s=0.0,
+        ),
         models_dir=str(tmp_path),
     )
     assert isinstance(g, StreamDiffusionV2Generator)
@@ -151,6 +158,91 @@ def test_import_error_is_generation_error(tmp_path: Path, monkeypatch) -> None:
             V2BackendConfig(checkpoint_folder=str(ckpt), width=8, height=8),
             require_cuda=False,
         )
+
+
+class SlowPipeline(FakePipeline):
+    def __init__(
+        self, delay: float = 0.4, chunk_size: int = 2, width: int = 8, height: int = 8
+    ) -> None:
+        super().__init__(chunk_size=chunk_size, width=width, height=height)
+        self.delay = delay
+
+    def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+        time.sleep(self.delay)
+        return super().process_chunk(frames)
+
+
+def _wait_queued(g: StreamDiffusionV2Generator, n: int, timeout: float = 2.0) -> None:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        if g.health()["queued"] >= n:
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"queued {g.health()['queued']} < {n}: {g.health()}")
+
+
+def test_delay_generate_does_not_wait_for_chunk() -> None:
+    pipe = SlowPipeline(delay=0.4, chunk_size=2, width=8, height=8)
+    g = StreamDiffusionV2Generator(
+        _cfg(delay_s=2.0, fps=16),
+        pipeline_factory=lambda _c: pipe,
+        require_cuda=False,
+    )
+    src = np.full((8, 8, 3), 100, np.uint8)
+    try:
+        t0 = time.perf_counter()
+        for i in range(5):
+            res = g.generate(_req(src, i))
+            assert res.latency_ms < 80
+        assert time.perf_counter() - t0 < 0.3
+    finally:
+        g.close()
+    assert pipe.closed
+
+
+def test_delay_holds_restyle_until_buffer_is_full() -> None:
+    # delay 1s @ 10 fps → hold 10 decoded frames before playback starts
+    pipe = FakePipeline(chunk_size=2, width=8, height=8)
+    g = StreamDiffusionV2Generator(
+        _cfg(delay_s=1.0, fps=10),
+        pipeline_factory=lambda _c: pipe,
+        require_cuda=False,
+    )
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(3):
+            assert g.generate(_req(src, i)).image.mean() > 150
+        _wait_queued(g, 1)
+        assert g.health()["hold"] == 10
+        still = g.generate(_req(src, 50))
+        assert still.image.mean() > 150  # not yet past the hold
+        for i in range(51, 80):
+            g.generate(_req(src, i))
+            if g.health()["queued"] > 10:
+                break
+        _wait_queued(g, 11)
+        shown = g.generate(_req(src, 90)).image
+        assert shown.mean() < 80  # inverted restyle
+    finally:
+        g.close()
+
+
+def test_factory_passes_delay(tmp_path: Path, monkeypatch) -> None:
+    ckpt = tmp_path / "wan"
+    ckpt.mkdir()
+    pipe = FakePipeline()
+    monkeypatch.setattr("avb.gen.streamdiffusion_v2.cuda_available", lambda: True)
+    monkeypatch.setattr("avb.gen.streamdiffusion_v2._default_pipeline_factory", lambda _c: pipe)
+    g = create_generator(
+        "streamdiffusionv2",
+        GenConfig(v2_checkpoint=str(ckpt), width=8, height=16, v2_delay_s=2.0),
+        models_dir=str(tmp_path),
+    )
+    try:
+        assert isinstance(g, StreamDiffusionV2Generator)
+        assert g.cfg.delay_s == 2.0 and g.health()["worker"] is True
+    finally:
+        g.close()
 
 
 @pytest.mark.cuda

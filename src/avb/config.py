@@ -100,6 +100,8 @@ class GenConfig:
     v2_mode: str = "single"  # "single" | "single-wo"
     v2_use_taehv: bool = True
     v2_steps: int = 2
+    # Display lag so the GPU can keep a full chunk queue (Lucy-style). 0 = block in generate().
+    v2_delay_s: float = 2.0
 
 
 @dataclass
@@ -199,6 +201,8 @@ class AppConfig:
             raise ConfigError(f"gen.v2_mode must be single|single-wo, got {self.gen.v2_mode!r}")
         if self.gen.v2_steps < 1 or self.gen.v2_steps > 4:
             raise ConfigError("gen.v2_steps must be in 1..4")
+        if not 0.0 <= self.gen.v2_delay_s <= 8.0:
+            raise ConfigError("gen.v2_delay_s must be in 0..8")
         if self.gen.transport not in ("jpeg", "raw", "shm"):
             raise ConfigError(f"gen.transport must be raw/jpeg/shm, got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):
