@@ -29,6 +29,8 @@ import numpy as np
 from avb.core.types import GenRequest, GenResult
 from avb.gen.base import GenerationError, ThemeParams
 
+REPORT_S = 5.0  # console stats line from the GPU thread
+
 
 class V2Pipeline(Protocol):
     """Minimal live surface. ``process_chunk`` is (T, H, W, 3) uint8 in and out."""
@@ -137,7 +139,8 @@ class StreamDiffusionV2Generator:
         self._fed_since_out = 0
         self._last_out_t = time.monotonic()
         self.stats = {"chunks_in": 0, "chunks_out": 0, "none_chunks": 0, "chunk_errors": 0}
-        self.stats.update(dropped_in=0, stall_resets=0)
+        self.stats.update(dropped_in=0, stall_resets=0, shown=0, unshown=0)
+        self.stats.update(last_chunk_in=0, last_chunk_out=0, last_chunk_ms=0)
         self._ready = threading.Event()
         self._load_error: str | None = None
         self._worker: threading.Thread | None = threading.Thread(
@@ -202,6 +205,7 @@ class StreamDiffusionV2Generator:
                     self.stats["dropped_in"] += extra
             if self._out:
                 self._last = self._out.popleft()
+                self.stats["shown"] += 1
             last = self._last
         shown = img if last is None else last
         frame = _resize(shown, img.shape[1], img.shape[0])
@@ -255,7 +259,11 @@ class StreamDiffusionV2Generator:
             self._ready.set()
             return
         self._ready.set()
+        next_report = time.monotonic() + REPORT_S
         while not self._stop.is_set():
+            if time.monotonic() >= next_report:
+                next_report += REPORT_S
+                print(self._report(), flush=True)
             try:
                 self._step()
             except Exception as e:  # never let the thread die: that froze the LED
@@ -303,6 +311,8 @@ class StreamDiffusionV2Generator:
         dt = time.perf_counter() - t0
         self._error = None
         with self._lock:
+            self.stats["last_chunk_in"] = len(chunk)
+            self.stats["last_chunk_ms"] = int(dt * 1000)
             if epoch != self._epoch:
                 return
             self._warm = True
@@ -313,11 +323,28 @@ class StreamDiffusionV2Generator:
                 return
             if video.ndim == 3:
                 video = video[None]
+            self.stats["last_chunk_out"] = len(video)
+            self.stats["unshown"] += len(self._out)
             self._out.clear()  # newest decode wins: no queue of stale frames
             self._out.extend(video)
             self.stats["chunks_out"] += 1
             self._fed_since_out = 0
             self._last_out_t = time.monotonic()
+
+    def _report(self) -> str:
+        """One console line for the operator: where the frame rate goes."""
+        with self._lock:
+            s = dict(self.stats)
+            prev, self._prev_report = getattr(self, "_prev_report", {}), dict(self.stats)
+        d = {k: s[k] - prev.get(k, 0) for k in ("chunks_in", "chunks_out", "shown", "unshown")}
+        per = REPORT_S
+        return (
+            f"avb-v2: chunk {s['last_chunk_in']} in -> {s['last_chunk_out']} out frames, "
+            f"{s['last_chunk_ms']} ms/chunk, input {self._gpu_fps:.1f} fps | "
+            f"last {per:.0f}s: chunks {d['chunks_in']} in / {d['chunks_out']} out, "
+            f"shown {d['shown'] / per:.1f} fps, unshown {d['unshown']} | "
+            f"none {s['none_chunks']} err {s['chunk_errors']} resets {s['stall_resets']}"
+        )
 
     def warmup(self) -> None:
         dummy = np.zeros((self.cfg.height, self.cfg.width, 3), np.uint8)

@@ -24,3 +24,6 @@ build/
 /f2.jpeg
 /fake football guy.jpeg
 themes/**/character.png
+# screen recordings / local captures (real people: never commit)
+/*.mp4
+/*.mov
