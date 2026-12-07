@@ -66,3 +66,13 @@ def test_restyle_path_follows_v2_server() -> None:
 def test_missing_file(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="not found"):
         load_config(tmp_path / "nope.toml")
+
+
+def test_server_startup_budget_is_configurable() -> None:
+    """T-87: the supervisor start limit covers V2 load + warm-up by default."""
+    from avb.config import ConfigError, load_config
+
+    assert load_config(None).server.startup_s >= 600 + 120
+    assert load_config(None, {"server.startup_s": 1800}).server.startup_s == 1800
+    with pytest.raises(ConfigError):
+        load_config(None, {"server.startup_s": 5})

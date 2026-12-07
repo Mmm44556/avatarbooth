@@ -10,7 +10,7 @@ import pytest
 
 from avb.config import GenConfig
 from avb.core.types import GenRequest
-from avb.gen.base import GenerationError, ThemeParams
+from avb.gen.base import GenerationError, GenerationOOM, ThemeParams
 from avb.gen.factory import create_generator
 from avb.gen.similarity import SimilarityFilteredGenerator
 from avb.gen.streamdiffusion_v2 import StreamDiffusionV2Generator, V2BackendConfig
@@ -420,6 +420,60 @@ def test_pending_until_first_decode_and_theme_swap_keeps_last() -> None:
         g.reset_stream()
         _wait(lambda: len(pipe.prompts) == 3)
         assert g.generate(_req(src, 5)).pending
+    finally:
+        g.close()
+
+
+def test_oom_reports_pauses_then_recovers() -> None:
+    """T-87: OOM -> GenerationOOM and a pause (no reset every stall_s), then re-prepare."""
+
+    class Oom(FakePipeline):
+        oom = True
+
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            if self.oom:
+                self.oom = False
+                raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+            return super().process_chunk(frames)
+
+    g, pipe = _gen(Oom(chunk_size=2), oom_retry_s=0.3, stall_s=0.05)
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(3):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["oom_errors"] == 1)
+        h = g.health()
+        assert not h["ok"] and "out of GPU memory" in h["error"] and "oom_retry_in_s" in h
+        with pytest.raises(GenerationOOM):
+            g.generate(_req(src, 3))
+        time.sleep(0.1)
+        assert len(pipe.prompts) == 1 and g.health()["stall_resets"] == 0  # paused
+        _wait(lambda: len(pipe.prompts) == 2, timeout=2.0)  # re-prepared after the pause
+        _wait(lambda: g.health()["ok"])
+        for i in range(4, 7):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+    finally:
+        g.close()
+
+
+def test_warmup_runs_three_chunks_and_fails_without_output() -> None:
+    g, pipe = _gen(FakePipeline(chunk_size=2))
+    try:
+        g.warmup()
+        assert len(pipe.chunks) >= 3
+    finally:
+        g.close()
+
+    class Never(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            self.chunks.append(frames)
+            return None
+
+    g, _pipe = _gen(Never(chunk_size=2))
+    try:
+        with pytest.raises(GenerationError, match="warm-up decoded nothing"):
+            g.warmup(timeout_s=0.3)
     finally:
         g.close()
 

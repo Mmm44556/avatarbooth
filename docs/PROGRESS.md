@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-87 V2 OOM 明確報錯、啟動與暖機時間一致  [x]
+- 做了什麼：V2 在 prepare 或 chunk 遇到 OOM 時：清空 CUDA cache、`generate()` 丟 `GenerationOOM`（booth 進 MAINTENANCE）、health 帶訊息與 `oom_retry_in_s`，暫停 `gen.v2_oom_retry_s`（預設 30 s）後才重新 prepare；prepare 成功就清除錯誤，booth 自動回到 IDLE。換主題或 `reset_stream` 會立即重試。原本是每 `v2_stall_s`（3 s）stall reset 一次，無限循環。暖機改成跑滿 3 個 chunk（涵蓋首 chunk 與之後的形狀），逾時沒有任何輸出就丟 `GenerationError`，伺服器不會在暖機失敗時照樣印 READY。`server.startup_s`（預設 900 s）傳給 supervisor，涵蓋 V2 載入 600 s＋暖機 120 s。來源：總報告 H6、H7、M11 前半。
+- 量測數字：Mac 單元測試通過（假 pipeline 模擬 OOM 與永遠不出圖）。
+- 問題與處理：OOM 降級階梯（降 steps、改 single-wo、降解析度）需要重建管線且參數要實測，列在 T-102。
+- 下一輪注意事項：`[CUDA]` 實機 OOM 時 MAINTENANCE 畫面與 30 s 後恢復；暖機 3 個 chunk 的實際耗時。
+
 ## 2026-12-07  T-86 換人／換主題不殘留上一位的畫面  [x]
 - 做了什麼：`GenResult.pending`：V2 還沒有解碼時回傳 pending（image 只是輸入），booth 收到 pending 沿用上一張輸出、不顯示原始相機。V2 換主題改用 `keep_last=True`（D-21：換主題不閃回真人）。新增可選的 `reset_stream()`（V2、RemoteGenerator；伺服器協定 `reset`）；booth 每次進入 IDLE 呼叫它並清掉 `GenWorker` 的最後結果與 `last_frame`，IDLE→LIVE 再清一次 worker（避免 IDLE 期間仍在途的舊請求結果）。SPEC 3 已補欄位說明。來源：總報告 H2、H3、D4。
 - 量測數字：Mac 單元測試通過（V2 假 pipeline、remote、booth 情境 enter_exit）。

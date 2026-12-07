@@ -41,7 +41,12 @@ def test_avb_flags_reach_config(capsys: pytest.CaptureFixture[str]) -> None:
 def test_server_flags(capsys: pytest.CaptureFixture[str]) -> None:
     assert server_cli.main(["--bind", "tcp://0.0.0.0:6000", "--trt", "--print-config"]) == 0
     cfg = json.loads(capsys.readouterr().out)
-    assert cfg == {"generator": "passthrough", "bind": "tcp://0.0.0.0:6000", "trt": True}
+    assert cfg == {
+        "generator": "passthrough",
+        "bind": "tcp://0.0.0.0:6000",
+        "trt": True,
+        "startup_s": 900.0,
+    }
 
 
 def test_bad_config_exit_code(tmp_path, capsys: pytest.CaptureFixture[str]) -> None:

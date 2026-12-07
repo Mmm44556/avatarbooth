@@ -221,7 +221,7 @@
 - 做什麼：`GenResult.pending`（還沒有生成結果）；V2 沒有解碼結果時回傳 `pending=True`，不回傳相機畫面；booth 收到 pending 時沿用上一張輸出。換主題保留最後一張。新增可選的 `reset_stream()`（V2 與 remote 實作，伺服器協定 `reset`）；booth 進入 IDLE 時重設生成串流並清掉 GenWorker 的最後結果。
 - 驗收：第二位訪客進場後第一張輸出不是第一位訪客的生成畫面；換主題期間不輸出相機畫面；Passthrough／SD1.5 路徑行為不變。
 
-### [ ] T-87 V2 OOM 明確報錯、啟動與暖機時間一致（H6、H7、M11）
+### [x] T-87 V2 OOM 明確報錯、啟動與暖機時間一致（H6、H7、M11）
 - deps：T-35, T-81
 - 做什麼：V2 OOM 時報 `GenerationOOM`，暫停 `v2_oom_retry_s` 後才重試，不每 3 秒無限 reset；supervisor 的啟動上限可設定（`server.startup_s`，預設涵蓋載入＋暖機）；V2 暖機跑滿 3 個 chunk，逾時沒有輸出就報錯。
 - 驗收：假 pipeline OOM 後 `generate()` 丟 `GenerationOOM`、health 帶訊息、期間不重新 prepare；暖機沒有輸出時丟 `GenerationError`。

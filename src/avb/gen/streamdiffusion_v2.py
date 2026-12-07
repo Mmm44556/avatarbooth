@@ -27,9 +27,11 @@ import cv2
 import numpy as np
 
 from avb.core.types import GenRequest, GenResult
-from avb.gen.base import GenerationError, ThemeParams
+from avb.gen.base import GenerationError, GenerationOOM, ThemeParams, is_oom
 
 REPORT_S = 5.0  # console stats line from the GPU thread
+WARMUP_CHUNKS = 3  # first chunk (1 + chunk_size frames) and the steady-state shape
+WARMUP_S = 120.0
 
 
 class V2Pipeline(Protocol):
@@ -64,6 +66,9 @@ class V2BackendConfig:
     # old content stops bleeding in as ghosts. 0 disables.
     refresh_changed: float = 0.25
     refresh_min_s: float = 4.0  # at most one sink refresh per this many seconds
+    # out of GPU memory: report GenerationOOM and pause this long before re-preparing,
+    # instead of a stall reset every stall_s (T-87)
+    oom_retry_s: float = 30.0
 
 
 def _thumb(img: np.ndarray) -> np.ndarray:
@@ -84,6 +89,20 @@ def cuda_available() -> bool:
     import torch
 
     return bool(torch.cuda.is_available())
+
+
+def _free_cuda_cache() -> None:
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        return
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001 - best effort after an OOM
+        pass
 
 
 def _resize(img: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -161,8 +180,11 @@ class StreamDiffusionV2Generator:
         self._error: str | None = None
         self._fed_since_out = 0
         self._last_out_t = time.monotonic()
+        self._oom_until = 0.0  # GPU out of memory: no work until then (T-87)
+        self._oom_msg: str | None = None
         self.stats = {"chunks_in": 0, "chunks_out": 0, "none_chunks": 0, "chunk_errors": 0}
         self.stats.update(dropped_in=0, stall_resets=0, shown=0, unshown=0, sink_refreshes=0)
+        self.stats.update(oom_errors=0)
         self.stats.update(last_chunk_in=0, last_chunk_out=0, last_chunk_ms=0)
         self._ready = threading.Event()
         self._load_error: str | None = None
@@ -209,6 +231,7 @@ class StreamDiffusionV2Generator:
         self.theme = theme
         with self._lock:
             self._pending_theme = theme
+            self._oom_until = 0.0  # an explicit theme change retries at once after an OOM
             # hold the last decode until the new theme decodes: never flash the camera (D-21)
             self._reset_locked(keep_last=True)
 
@@ -217,6 +240,7 @@ class StreamDiffusionV2Generator:
         the next person never sees the previous one; re-prepare while nobody watches."""
         with self._lock:
             self._pending_theme = self.theme
+            self._oom_until = 0.0
             self._reset_locked(keep_last=False)
 
     # ------------------------------------------------------------------ per frame
@@ -227,6 +251,10 @@ class StreamDiffusionV2Generator:
         if img.ndim != 3 or img.shape[2] != 3 or img.dtype != np.uint8:
             raise GenerationError(f"expected (h, w, 3) uint8 image, got {img.shape} {img.dtype}")
         self._check_alive()
+        with self._lock:
+            oom = self._oom_msg if time.monotonic() < self._oom_until else None
+        if oom:
+            raise GenerationOOM(oom)
         frame_in = None
         with self._lock:
             keep = self._keep_input_locked(int(req.timestamp_ms))
@@ -275,6 +303,8 @@ class StreamDiffusionV2Generator:
         if w is not None and not w.is_alive() and not self._stop.is_set():
             raise GenerationError(f"V2 GPU thread stopped: {self._error or 'unknown error'}")
         with self._lock:
+            if self._oom_msg is not None:
+                return  # OOM pause: reported by generate(), retried by the GPU thread
             # the very first output may include CUDA warm-up / compile: give it longer
             limit = self.cfg.stall_s if self.stats["chunks_out"] else max(self.cfg.stall_s, 30.0)
             idle = time.monotonic() - self._last_out_t
@@ -313,8 +343,23 @@ class StreamDiffusionV2Generator:
                 self.stats["chunk_errors"] += 1
                 self._stop.wait(0.1)
 
+    def _on_oom_locked(self, err: BaseException) -> None:
+        """Out of GPU memory: stop, free the cache, re-prepare after ``oom_retry_s``."""
+        self.stats["oom_errors"] += 1
+        self._oom_until = time.monotonic() + self.cfg.oom_retry_s
+        self._oom_msg = (
+            f"V2 out of GPU memory ({type(err).__name__}: {err}); retry in "
+            f"{self.cfg.oom_retry_s:.0f} s. Lower gen.width/height or gen.v2_steps."
+        )
+        self._error = self._oom_msg
+        self._pending_theme = self.theme
+        self._reset_locked(keep_last=True)
+
     def _step(self) -> None:
         chunk: np.ndarray | None = None
+        if time.monotonic() < self._oom_until:
+            self._stop.wait(0.05)
+            return
         with self._lock:
             pending, self._pending_theme = self._pending_theme, None
             need = self._need()
@@ -329,14 +374,23 @@ class StreamDiffusionV2Generator:
         if pending is not None:
             try:
                 self._apply_theme(pending)
-            except Exception:
+            except Exception as e:
                 with self._lock:  # retry unless a newer theme arrived meanwhile
-                    if self._pending_theme is None:
+                    if is_oom(e):
+                        self.stats["chunk_errors"] += 1
+                        self._on_oom_locked(e)
+                    elif self._pending_theme is None:
                         self._pending_theme = pending
+                if is_oom(e):
+                    _free_cuda_cache()
+                    return
                 raise
             with self._lock:
                 self._last_out_t = time.monotonic()  # prepare time is not a stall
                 self._prepared_t = time.monotonic()
+                if self._oom_msg is not None:  # recovered: prepare fit in memory again
+                    self._oom_msg = None
+                    self._error = None
             return
         if chunk is None:
             self._stop.wait(0.003)
@@ -358,6 +412,10 @@ class StreamDiffusionV2Generator:
                 # (a None decode keeps its ids: that is pipeline lag, the frames come later)
                 if epoch == self._epoch and self._pending_ids:
                     self._pending_ids.pop()
+                if is_oom(e):
+                    self._on_oom_locked(e)
+            if is_oom(e):
+                _free_cuda_cache()
             return
         dt = time.perf_counter() - t0
         self._error = None
@@ -420,21 +478,32 @@ class StreamDiffusionV2Generator:
             f"sink refreshes {s['sink_refreshes']}"
         )
 
-    def warmup(self) -> None:
+    def warmup(self, timeout_s: float = WARMUP_S) -> None:
+        """Run WARMUP_CHUNKS chunks (both chunk shapes compile / allocate before a visitor
+        arrives). Raises GenerationError if nothing decodes in ``timeout_s``."""
         dummy = np.zeros((self.cfg.height, self.cfg.width, 3), np.uint8)
-        deadline = time.monotonic() + 120.0
-        while time.monotonic() < deadline and not self.stats["chunks_out"]:
+        with self._lock:
+            in0, out0 = self.stats["chunks_in"], self.stats["chunks_out"]
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
             with self._lock:
-                if len(self._buf) < self._need():
+                done = self.stats["chunks_in"] - in0 >= WARMUP_CHUNKS
+                if done and self.stats["chunks_out"] > out0:
+                    break
+                if not done and len(self._buf) < self._need():
                     self._buf.append(dummy)  # bypasses the PTS grid
                     self._buf_ids.append(-1)
             time.sleep(0.01)
         with self._lock:
+            decoded = self.stats["chunks_out"] > out0
             # never show warm-up frames, and re-prepare: the black warm-up chunk would
             # otherwise stay in the KV cache as the permanent sink (ghosting)
             self._pending_theme = self.theme
             self._reset_locked()
         self._frames = 0
+        if not decoded:
+            why = f": {self._error}" if self._error else ""
+            raise GenerationError(f"V2 warm-up decoded nothing in {timeout_s:.0f} s{why}")
 
     def health(self) -> dict[str, Any]:
         with self._lock:
@@ -461,6 +530,8 @@ class StreamDiffusionV2Generator:
         }
         if self._error:
             h["error"] = self._error
+        if self._oom_msg is not None:
+            h["oom_retry_in_s"] = round(max(self._oom_until - time.monotonic(), 0.0), 1)
         return h
 
     def close(self) -> None:

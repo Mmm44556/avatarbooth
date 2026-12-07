@@ -89,6 +89,7 @@ def _create_backend(spec: str, gen_cfg: Any = None, models_dir: str = "models") 
                 stall_s=float(gen_cfg.v2_stall_s),
                 refresh_changed=float(gen_cfg.v2_refresh_changed),
                 refresh_min_s=float(gen_cfg.v2_refresh_min_s),
+                oom_retry_s=float(gen_cfg.v2_oom_retry_s),
             )
         )
     if spec.startswith("remote://"):

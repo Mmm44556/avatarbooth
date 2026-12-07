@@ -125,6 +125,7 @@ class GenConfig:
     # left them (fraction of changed pixels, 0 = never) so old content stops ghosting in
     v2_refresh_changed: float = 0.25
     v2_refresh_min_s: float = 4.0
+    v2_oom_retry_s: float = 30.0  # out of GPU memory: report it, retry after this long
     # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
     # Also auto-on when generator or server.generator is streamdiffusionv2.
     restyle_path: bool = False
@@ -185,6 +186,9 @@ class ServerConfig:
     generator: str = "passthrough"
     bind: str = "tcp://127.0.0.1:5555"
     trt: bool = False
+    # --supervise: a child that is not READY after this long is restarted. Covers the V2
+    # model load (up to 600 s) + warm-up (up to 120 s) + margin (T-87)
+    startup_s: float = 900.0
 
 
 @dataclass
@@ -234,6 +238,10 @@ class AppConfig:
             raise ConfigError("gen.v2_refresh_changed must be in 0..1")
         if not 0.1 <= self.gen.v2_stall_s <= 60.0:
             raise ConfigError("gen.v2_stall_s must be in 0.1..60")
+        if not 1.0 <= self.gen.v2_oom_retry_s <= 600.0:
+            raise ConfigError("gen.v2_oom_retry_s must be in 1..600")
+        if self.server.startup_s < 30.0:
+            raise ConfigError("server.startup_s must be >= 30")
         if self.cutout.mask not in ("generated", "camera"):
             raise ConfigError("cutout.mask must be generated/camera")
         if self.cutout.plate_every < 1:

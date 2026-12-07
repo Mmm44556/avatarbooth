@@ -123,6 +123,7 @@ def supervise(cfg: Any, argv: list[str], hang_s: float) -> int:
             [sys.executable, "-m", "avb.server_cli", *cleaned],
             cfg.server.bind.replace("0.0.0.0", "127.0.0.1"),
             hang_s=hang_s,
+            startup_s=float(cfg.server.startup_s),
             log=lambda m: print(m, file=sys.stderr, flush=True),
         )
     except ValueError as e:
