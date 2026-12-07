@@ -68,7 +68,7 @@ def test_requirements_nvidia_excludes_banned_packages() -> None:
     ]
     names = {r.split("@")[0].split("=")[0].split("~")[0].split(";")[0].strip() for r in reqs if r}
     assert not names & {"insightface", "diffusers-ipadapter", "controlnet-aux", "mediapipe"}
-    assert "transformers" in names and "diffusers" in names
+    assert "transformers" in names and "diffusers" in names and "peft" in names
     for script in ("setup_nvidia.sh", "setup_nvidia.ps1"):
         text = (ROOT / "scripts" / script).read_text()
         assert "4c90d9e437aa28cca7cae1acfab1e52157261939" in text

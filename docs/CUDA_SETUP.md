@@ -36,8 +36,16 @@ uv run --no-sync python tools/run_booth.py -- --source demo.mp4   # 用影片代
 - 第一次啟動要載入模型，xformers 約 1 分鐘，TensorRT 第一次要建 engine。
 - 視窗按鍵：← → 切換主題，`p` 拍照（`y`／`n` 同意或取消），`h` 顯示 HUD，`f` 全螢幕，`q` 或 Esc 離開。
 - 相機編號、輸出解析度、旋轉等設定在 `config.toml`（範本：`config.nvidia.example.toml`）。
+- 內容預設是 **1080×1920 直向**（LED 牆）。Windows 視窗會對齊螢幕原生解析度並加黑邊，**不會**改系統顯示模式。若全螢幕曾把桌面改成 1080×1920：設定 → 系統 → 顯示器 → 改回 1920×1080。
 
 **重要：在 NVIDIA 主機上一律用 `uv run --no-sync`。** 一般的 `uv run` / `uv sync` 會照 `uv.lock` 同步，把 CUDA 版 torch、StreamDiffusion 等 lockfile 以外的套件移除。不小心移除的話，重跑 `setup_nvidia.ps1` 即可。
+
+### 常見錯誤
+- `No module named 'controlnet_aux'` 或 `mediapipe has no attribute 'solutions'`：StreamDiffusion 的 `__init__` 會 import Lineart / OpenPose 前處理，那些程式依賴舊的 `controlnet_aux` + `mediapipe.solutions`。本專案用 MediaPipe 1.3 Tasks API，而且 ControlNet 圖是自己畫的（passthrough）。`streamdiffusion_backend` 會在 import 前放一個 dummy `controlnet_aux`，**不要**裝 `controlnet-aux`，也不要降級 mediapipe。
+  若這台機器還沒 `git pull` 到含 stub 的版本，可暫時覆寫 venv 的 `sitecustomize.py`（pull 之後可刪）：把 dummy `controlnet_aux` 放進 `sys.modules`，不要再補 `mediapipe.solutions`。
+- `PEFT backend is required`（LCM-LoRA 載不進去）：`uv pip install peft==0.17.1`
+- `No module named 'diffusers_ipadapter'` / `Acceleration has failed`：TensorRT 的 export wrapper 會 import IP-Adapter（D-04 禁用）。先把 `config.toml` 的 `[gen] acceleration` 改成 `"xformers"`。不要裝 `diffusers-ipadapter`。
+- `namedWindow` / `The function is not implemented`：Windows 上 OpenCV 5.x wheel 沒有 GUI。`uv pip install opencv-contrib-python==4.11.0.86` 之後再 `uv pip install numpy==2.2.6`（4.11 可能把 numpy 降成 1.x，matplotlib / MediaPipe 會炸掉）。
 
 ### 之後更新程式（Mac 上 push 之後）
 ```powershell

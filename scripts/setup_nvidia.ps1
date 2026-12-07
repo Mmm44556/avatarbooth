@@ -21,6 +21,10 @@ Run "nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,nohead
 
 Write-Host "== 1/6 project dependencies (uv.lock)"
 Run "uv sync --inexact"
+# OpenCV 5.x Windows wheels ship highgui without a GUI backend (namedWindow raises).
+# 4.11 may pull numpy 1.x; put numpy 2 back so matplotlib/MediaPipe still import.
+Run "uv pip install opencv-contrib-python==4.11.0.86"
+Run "uv pip install numpy==2.2.6"
 
 Write-Host "== 2/6 CUDA torch 2.7.0 + xformers 0.0.30 (PyPI torch on Windows is CPU-only: use the CUDA index)"
 Run "uv pip install --index-url $TorchIndex torch==2.7.0 torchvision==0.22.0 xformers==0.0.30"

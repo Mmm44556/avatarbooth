@@ -3,6 +3,8 @@ real generation is marked ``cuda``."""
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 
@@ -13,8 +15,11 @@ from avb.gen.factory import create_generator
 from avb.gen.streamdiffusion_backend import (
     SDBackendConfig,
     StreamDiffusionGenerator,
+    _default_wrapper_factory,
     approved_config,
     cuda_available,
+    install_controlnet_aux_stub,
+    install_diffusers_ipadapter_stub,
     strength_to_t_index,
 )
 
@@ -146,6 +151,44 @@ def test_errors() -> None:
     with pytest.raises(GenerationError, match="out of memory"):
         g.generate(GenRequest(0, 0, np.zeros((512, 512, 3), np.uint8), {}, "t", 0))
     assert g.health()["ok"] is False
+
+
+def test_controlnet_aux_stub_covers_streamdiffusion_imports() -> None:
+    install_controlnet_aux_stub()
+    import controlnet_aux
+
+    assert controlnet_aux._avb_stub
+    assert hasattr(controlnet_aux, "LineartDetector")
+    assert hasattr(controlnet_aux, "OpenposeDetector")
+    with pytest.raises(GenerationError, match="passthrough"):
+        controlnet_aux.LineartDetector.from_pretrained("x")
+
+
+def test_diffusers_ipadapter_stub_has_trt_processors() -> None:
+    install_diffusers_ipadapter_stub()
+    from diffusers_ipadapter.ip_adapter.attention_processor import (  # type: ignore[import-not-found]
+        TRTIPAttnProcessor,
+        TRTIPAttnProcessor2_0,
+    )
+
+    assert TRTIPAttnProcessor is not None and TRTIPAttnProcessor2_0 is not None
+
+
+def test_wrapper_import_error_is_generation_error() -> None:
+    import builtins
+
+    orig = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: A002
+        if name in {"streamdiffusion", "streamdiffusion.wrapper"}:
+            raise ImportError("streamdiffusion missing")
+        return orig(name, globals, locals, fromlist, level)
+
+    with (
+        patch("builtins.__import__", side_effect=fake_import),
+        pytest.raises(GenerationError, match="CUDA_SETUP"),
+    ):
+        _default_wrapper_factory()
 
 
 # ------------------------------------------------------------------------- CUDA

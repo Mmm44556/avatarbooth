@@ -6,7 +6,8 @@ is applied here, as the very last step, for LED walls mounted rotated.
 
 - ``WindowOutput``: OpenCV ``imshow`` (already a dependency; no pygame). Keys come back
   from ``write()`` as booth key names. The backend is injectable so tests run without a
-  display.
+  display. Fullscreen is a window resized to the monitor; we never use exclusive
+  fullscreen, which on Windows changes the OS display mode to the frame size.
 - ``FileOutput``: MP4 / AVI through OpenCV, or a PNG sequence (``file:dir/``). Frames
   are placed by timestamp at a constant rate: gaps repeat the last frame and frames that
   arrive too early are dropped, so the video's timestamps match the input's.
@@ -19,6 +20,7 @@ is applied here, as the very last step, for LED walls mounted rotated.
 from __future__ import annotations
 
 import importlib
+import sys
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -45,6 +47,40 @@ def rotate(frame: np.ndarray, degrees: int) -> np.ndarray:
     if degrees not in codes:
         raise ValueError(f"rotate must be 0/90/180/270, got {degrees}")
     return cv2.rotate(frame, codes[degrees])
+
+
+def letterbox(frame: np.ndarray, dst_w: int, dst_h: int) -> np.ndarray:
+    """Scale ``frame`` to fit inside ``dst_w``×``dst_h``, pad with black. Never stretches."""
+    h, w = frame.shape[:2]
+    if (w, h) == (dst_w, dst_h):
+        return frame
+    scale = min(dst_w / w, dst_h / h)
+    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+    resized = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA)
+    canvas = np.zeros((dst_h, dst_w) + frame.shape[2:], dtype=frame.dtype)
+    x0, y0 = (dst_w - nw) // 2, (dst_h - nh) // 2
+    canvas[y0 : y0 + nh, x0 : x0 + nw] = resized
+    return canvas
+
+
+def monitor_size(index: int = 0) -> tuple[int, int]:
+    """Pixel size of monitor ``index`` (primary if unknown). Does not change the mode."""
+    try:
+        from screeninfo import get_monitors
+
+        mons = get_monitors()
+        if mons:
+            m = mons[index] if 0 <= index < len(mons) else mons[0]
+            return int(m.width), int(m.height)
+    except Exception:  # noqa: BLE001 - optional package / headless
+        pass
+    if sys.platform == "win32":
+        import ctypes
+
+        return int(ctypes.windll.user32.GetSystemMetrics(0)), int(
+            ctypes.windll.user32.GetSystemMetrics(1)
+        )
+    return 1920, 1080
 
 
 # ---------------------------------------------------------------------- window
@@ -76,8 +112,8 @@ KEYMAP: dict[int, str] = {
 
 
 class WindowOutput:
-    """Full-screen OpenCV window. ``position`` places it on a given monitor (the monitor's
-    top-left in desktop coordinates; see ``screen_origin``)."""
+    """OpenCV window sized to the monitor. ``position`` is the monitor's top-left
+    (see ``screen_origin``). Content is letterboxed; the OS display mode is not changed."""
 
     def __init__(
         self,
@@ -86,21 +122,43 @@ class WindowOutput:
         rotate_deg: int = 0,
         position: tuple[int, int] = (0, 0),
         backend: Any = None,
+        screen_size: tuple[int, int] | None = None,
     ) -> None:
         self.cv = backend or cv2
         self.name, self.rotate_deg = name, rotate_deg
         self.fullscreen = fullscreen
-        self.cv.namedWindow(name, self.cv.WINDOW_NORMAL)
+        self._pos = position
+        self._screen_w, self._screen_h = screen_size or monitor_size()
+        try:
+            self.cv.namedWindow(name, self.cv.WINDOW_NORMAL)
+        except cv2.error as e:
+            raise OutputError(
+                "OpenCV has no GUI (namedWindow not implemented). On Windows OpenCV 5.x "
+                "wheels often ship without highgui; install a 4.x GUI build: "
+                "uv pip install opencv-contrib-python==4.11.0.86"
+            ) from e
         self.cv.moveWindow(name, int(position[0]), int(position[1]))
         self._apply_fullscreen()
         self.frames = 0
 
     def _apply_fullscreen(self) -> None:
-        mode = self.cv.WINDOW_FULLSCREEN if self.fullscreen else self.cv.WINDOW_NORMAL
-        self.cv.setWindowProperty(self.name, self.cv.WND_PROP_FULLSCREEN, mode)
+        # Exclusive OpenCV fullscreen (WND_PROP_FULLSCREEN) changes the Windows display
+        # mode to the frame size (e.g. 1080×1920). Resize the window to the monitor
+        # instead and letterbox the 9:16 content.
+        if self.fullscreen:
+            w, h = self._screen_w, self._screen_h
+        else:
+            w, h = max(1, self._screen_w // 2), max(1, self._screen_h // 2)
+        resize = getattr(self.cv, "resizeWindow", None)
+        if callable(resize):
+            resize(self.name, int(w), int(h))
+        if self.fullscreen:
+            self.cv.moveWindow(self.name, int(self._pos[0]), int(self._pos[1]))
 
     def write(self, frame: np.ndarray, timestamp_ms: int) -> list[str]:
         img = cv2.cvtColor(rotate(frame, self.rotate_deg), cv2.COLOR_RGB2BGR)
+        if self.fullscreen:
+            img = letterbox(img, self._screen_w, self._screen_h)
         self.cv.imshow(self.name, img)
         self.frames += 1
         keys = []
@@ -338,7 +396,11 @@ def open_output(spec: str, display: Any = None, headless: bool = False) -> Outpu
         if headless:
             raise OutputError("--headless cannot use the window output; use file:<path>")
         screen = int(getattr(display, "screen", 0)) if display is not None else 0
-        return WindowOutput(rotate_deg=rot, position=screen_origin(screen))
+        return WindowOutput(
+            rotate_deg=rot,
+            position=screen_origin(screen),
+            screen_size=monitor_size(screen),
+        )
     if spec == "spout":
         return SpoutOutput(rotate_deg=rot)
     if spec == "syphon":

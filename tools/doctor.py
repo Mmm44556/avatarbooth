@@ -112,6 +112,20 @@ def check_streamdiffusion(need: bool) -> Check:
             )
     except Exception:  # noqa: BLE001 - metadata is best effort
         pass
+    try:
+        from avb.gen.streamdiffusion_backend import prepare_streamdiffusion_imports
+
+        prepare_streamdiffusion_imports()
+        from streamdiffusion.wrapper import StreamDiffusionWrapper  # noqa: F401
+    except Exception as e:  # ImportError or mediapipe.solutions AttributeError
+        msg = str(e).strip() or repr(e)
+        return Check(
+            "StreamDiffusion import",
+            False,
+            need,
+            msg,
+            "reinstall pinned StreamDiffusion (docs/CUDA_SETUP.md step 2)",
+        )
     return Check("StreamDiffusion", True, need, detail)
 
 

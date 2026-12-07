@@ -17,6 +17,7 @@ from avb.booth.output import (
     SpoutOutput,
     SyphonOutput,
     WindowOutput,
+    letterbox,
     open_output,
     rotate,
 )
@@ -98,6 +99,9 @@ class FakeCV:
     def moveWindow(self, name, x, y):
         self.calls.append(("move", x, y))
 
+    def resizeWindow(self, name, w, h):
+        self.calls.append(("resize", w, h))
+
     def setWindowProperty(self, name, prop, value):
         self.calls.append(("fullscreen", value))
 
@@ -111,17 +115,39 @@ class FakeCV:
         self.calls.append(("destroy", name))
 
 
+def test_letterbox_fits_without_stretching() -> None:
+    src = np.full((200, 100, 3), 128, np.uint8)
+    out = letterbox(src, 400, 200)
+    assert out.shape == (200, 400, 3)
+    assert out[0, 0].tolist() == [0, 0, 0]  # left pad
+    assert out[0, 400 - 1].tolist() == [0, 0, 0]  # right pad
+    assert list(out[100, 200]) == [128, 128, 128]  # centred content
+
+
 def test_window_output_with_fake_backend() -> None:
     cv = FakeCV(keys=[ord("p"), -1, 2555904, ord("f"), ord("y"), 27, ord("z")])
-    win = WindowOutput(backend=cv, rotate_deg=90, position=(1920, 0))
-    assert ("move", 1920, 0) in cv.calls and ("fullscreen", 1) in cv.calls
+    # screen matches rotated frame so letterbox is a no-op (orientation check stays simple)
+    win = WindowOutput(backend=cv, rotate_deg=90, position=(1920, 0), screen_size=(H, W))
+    assert ("move", 1920, 0) in cv.calls and ("resize", H, W) in cv.calls
+    assert not any(c[0] == "fullscreen" for c in cv.calls)
     keys = [win.write(_frame(i), i * 33) for i in range(7)]
     assert keys == [["photo"], [], ["next"], ["fullscreen"], ["yes"], ["quit"], []]
-    assert ("fullscreen", 0) in cv.calls  # F toggled full screen off
+    assert ("resize", H // 2, W // 2) in cv.calls  # F leaves "fullscreen"
     shown = cv.shown[0]
     assert shown.shape == (W, H, 3) and tuple(shown[5, H - 5]) == (0, 0, 255)  # BGR, rotated
     win.close()
     assert cv.calls[-1] == ("destroy", "avatarbooth")
+
+
+def test_window_output_without_gui_explains_opencv_install() -> None:
+    class NoGui:
+        WINDOW_NORMAL = 0
+
+        def namedWindow(self, name, flags):
+            raise cv2.error("The function is not implemented")
+
+    with pytest.raises(OutputError, match="4.11"):
+        WindowOutput(backend=NoGui())
 
 
 def test_spout_syphon_ndi_with_fake_modules() -> None:

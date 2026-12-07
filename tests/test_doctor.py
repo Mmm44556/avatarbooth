@@ -51,6 +51,23 @@ def test_missing_model_gets_fetch_hint(tmp_path) -> None:
     assert "fetch_models.py" in checks["model mp-pose-full"].fix
 
 
+def test_streamdiffusion_import_failure_points_to_setup(monkeypatch) -> None:
+    monkeypatch.setattr(doctor, "_has", lambda m: m == "streamdiffusion")
+    import builtins
+
+    orig = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: A002
+        blocked = {"streamdiffusion", "streamdiffusion.wrapper", "avb.gen.streamdiffusion_backend"}
+        if name in blocked:
+            raise ImportError("broken install")
+        return orig(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    c = doctor.check_streamdiffusion(True)
+    assert c.ok is False and "CUDA_SETUP" in c.fix
+
+
 def test_cli_json(capsys) -> None:
     rc = doctor.main(["--generator", "passthrough", "--json"])
     out = json.loads(capsys.readouterr().out)

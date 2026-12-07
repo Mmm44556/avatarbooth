@@ -15,11 +15,12 @@ fps = 30
 width = 512
 height = 896
 transport = "shm"            # same machine: shared memory, no copies over the socket
-acceleration = "xformers"    # "tensorrt" after setup_nvidia --tensorrt (first start builds engines)
+acceleration = "xformers"    # stay on xformers until TRT import stubs land; do not install IP-Adapter
 
 [display]
 width = 1080
-height = 1920
+height = 1920                # content (9:16 LED wall). Window letterboxes onto the monitor;
+                             # it does not change Windows display resolution.
 rotate = 0                   # 90 / 270 for a landscape screen mounted upright
 screen = 0
 

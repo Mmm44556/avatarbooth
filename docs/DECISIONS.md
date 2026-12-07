@@ -262,7 +262,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
   6. `fetch_models.py --generation`。
   7. 複製 `config.nvidia.example.toml` 成 `config.toml`。
   8. 執行 `tools/doctor.py`。
-- **為什麼 `--no-deps`**：Daydream 分支的依賴清單包含 insightface（D-04 禁用）、diffusers-ipadapter、controlnet-aux（含非商用前處理器），也會把 mediapipe / onnxruntime / protobuf 釘在和本專案衝突的版本。`requirements-nvidia.txt` 只列實際需要且授權可商用的套件（diffusers 分支、transformers、accelerate、huggingface_hub、cuda-python、onnx、polygraphy 等），並有測試檢查裡面沒有禁用套件。
+- **為什麼 `--no-deps`**：Daydream 分支的依賴清單包含 insightface（D-04 禁用）、diffusers-ipadapter（InsightFace 權重）、controlnet-aux（import 時需要已移除的 `mediapipe.solutions`，且會拉非商用前處理權重），也會把 mediapipe / onnxruntime / protobuf 釘在和本專案衝突的版本。`requirements-nvidia.txt` 只列實際需要且授權可商用的套件。StreamDiffusion 的 `__init__` 仍會 `import controlnet_aux`：後端在載入 wrapper 前把 dummy 模組放進 `sys.modules`（`install_controlnet_aux_stub`），執行時用 passthrough ControlNet 圖（D-15）。insightface、diffusers-ipadapter、controlnet-aux 都排除。
 - **在 NVIDIA 主機上一律用 `uv run --no-sync`**：一般的 `uv run` / `uv sync` 會把 lockfile 以外的 CUDA 套件移除。
 - **啟動**：`tools/run_booth.py` 用 Supervisor 把生成伺服器跑成子程序（D-30 的建議架構），等 ready 之後再用 `remote://127.0.0.1:<port>` 啟動 booth；結束時一起關閉。第一次啟動會載入模型（TensorRT 還要建 engine），所以等待上限是 30 分鐘。
 - **環境檢查**：`tools/doctor.py` 檢查 GPU、VRAM、StreamDiffusion commit、TensorRT、onnxruntime GPU、模型檔、相機、授權，每項都附修正指令。
@@ -289,7 +289,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 | psutil 7.2 | 記憶體監控（T-81） | BSD-3-Clause | ✅ |
 | SD1.5、LCM-LoRA SD1.5、ControlNet v1.1 openpose / canny / depth、TAESD、Depth Anything V2 Small | 生成權重（D-06） | CreativeML OpenRAIL-M / OpenRAIL++ / OpenRAIL / MIT / Apache-2.0 | ✅ 2026-12-06 人工核准；OpenRAIL 使用限制寫進場地使用條款 |
 | torch 2.7、torchvision、xformers（只在 NVIDIA 主機） | 生成 | BSD-3-Clause | ✅ |
-| diffusers（Daydream 分支）、transformers、accelerate、huggingface_hub、onnx、onnx-graphsurgeon、polygraphy、cuda-python（只在 NVIDIA 主機） | StreamDiffusion 依賴（D-32） | 多數為 Apache-2.0 / MIT；cuda-python 依版本可能是 NVIDIA 軟體授權 | ⚠️ 在 NVIDIA 主機上執行 `uv run --no-sync python tools/check_licenses.py` 確認實際安裝版本；cuda-python 與 TensorRT 一起列入待人工決定（D-20） |
+| diffusers（Daydream 分支）、transformers、accelerate、peft、huggingface_hub、onnx、onnx-graphsurgeon、polygraphy、cuda-python（只在 NVIDIA 主機） | StreamDiffusion 依賴（D-32） | 多數為 Apache-2.0 / MIT；cuda-python 依版本可能是 NVIDIA 軟體授權 | ⚠️ 在 NVIDIA 主機上執行 `uv run --no-sync python tools/check_licenses.py` 確認實際安裝版本；cuda-python 與 TensorRT 一起列入待人工決定（D-20） |
 | onnxruntime 1.23 | 執行 NSFW 分類器 | MIT（間接依賴 protobuf〔BSD-3〕、sympy〔BSD〕、flatbuffers〔Apache-2.0〕、coloredlogs〔MIT〕） | ✅ |
 | Pillow | UI 文字（CJK）、StreamDiffusion 輸入轉換 | MIT-CMU | ✅（T-53 起列為直接依賴；字型不隨專案散布，使用系統字型或 `ui.font`） |
 | pytest, ruff, hatchling, tomli | 開發 / 建置 / 3.10 讀 TOML | MIT | ✅ |

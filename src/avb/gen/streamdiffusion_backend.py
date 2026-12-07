@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import sys
 import threading
 import time
+import types
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -115,12 +117,81 @@ def _fp16() -> Any:
     return torch.float16
 
 
+def install_controlnet_aux_stub() -> None:
+    """Shadow ``controlnet_aux`` so StreamDiffusion's package ``__init__`` can import.
+
+    Daydream StreamDiffusion eagerly imports Lineart / OpenPose preprocessors that
+    do ``from controlnet_aux import ...``. The real package then loads
+    ``mediapipe.solutions``, which MediaPipe 1.3 (Tasks API, D-12) no longer has.
+    We draw ControlNet maps ourselves (passthrough, D-15) and never call those
+    detectors, so a dummy module is enough.
+    """
+    existing = sys.modules.get("controlnet_aux")
+    if getattr(existing, "_avb_stub", False):
+        return
+
+    class _UnusedDetector:
+        @classmethod
+        def from_pretrained(cls, *_a: Any, **_k: Any) -> Any:
+            raise GenerationError(
+                "StreamDiffusion asked for a controlnet_aux detector; "
+                "avatarbooth uses passthrough control maps (D-15 / D-32)"
+            )
+
+    stub = types.ModuleType("controlnet_aux")
+    stub._avb_stub = True  # type: ignore[attr-defined]
+    for name in (
+        "LineartDetector",
+        "LineartAnimeDetector",
+        "OpenposeDetector",
+        "HEDdetector",
+        "MLSDdetector",
+        "MidasDetector",
+        "CannyDetector",
+        "ContentShuffleDetector",
+        "PidiNetDetector",
+        "NormalBaeDetector",
+        "MediapipeFaceDetector",
+        "ZoeDetector",
+        "LeresDetector",
+    ):
+        setattr(stub, name, _UnusedDetector)
+    sys.modules["controlnet_aux"] = stub
+
+
+def install_diffusers_ipadapter_stub() -> None:
+    """TensorRT export wrappers import IP-Adapter even when it is disabled (D-04)."""
+    if getattr(sys.modules.get("diffusers_ipadapter"), "_avb_stub", False):
+        return
+
+    class _Unused:
+        pass
+
+    pkg = types.ModuleType("diffusers_ipadapter")
+    pkg._avb_stub = True  # type: ignore[attr-defined]
+    ip = types.ModuleType("diffusers_ipadapter.ip_adapter")
+    attn = types.ModuleType("diffusers_ipadapter.ip_adapter.attention_processor")
+    attn.TRTIPAttnProcessor = _Unused
+    attn.TRTIPAttnProcessor2_0 = _Unused
+    sys.modules["diffusers_ipadapter"] = pkg
+    sys.modules["diffusers_ipadapter.ip_adapter"] = ip
+    sys.modules["diffusers_ipadapter.ip_adapter.attention_processor"] = attn
+
+
+def prepare_streamdiffusion_imports() -> None:
+    """Make Daydream StreamDiffusion importable without banned / incompatible extras."""
+    install_controlnet_aux_stub()
+    install_diffusers_ipadapter_stub()
+
+
 def _default_wrapper_factory(**kwargs: Any) -> Any:
+    prepare_streamdiffusion_imports()
     try:
         from streamdiffusion.wrapper import StreamDiffusionWrapper
-    except ImportError as e:  # not installed (Mac / CPU) or broken install
+    except Exception as e:  # ImportError, or AttributeError from mediapipe.solutions
+        msg = str(e).strip() or repr(e)
         raise GenerationError(
-            "streamdiffusion is not installed; see docs/CUDA_SETUP.md (CUDA hosts only)"
+            f"streamdiffusion failed to import ({msg}); see docs/CUDA_SETUP.md (CUDA hosts only)"
         ) from e
     return StreamDiffusionWrapper(**kwargs)
 

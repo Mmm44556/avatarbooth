@@ -2,13 +2,14 @@
 # Dependencies of StreamDiffusion (daydreamlive @ 4c90d9e), copied from its setup.py with the
 # same pins, MINUS packages we never use and must not pull in:
 #   insightface, diffusers-ipadapter   (FaceID / IP-Adapter: InsightFace weights are banned, D-04)
-#   controlnet-aux                      (OpenPose/HED preprocessors: we draw pose maps ourselves)
+#   controlnet-aux                     (needs mediapipe.solutions; we stub it at import, D-32)
 #   mediapipe, onnxruntime(-gpu), Pillow, protobuf pins  (the project's own versions are kept)
 # torch / torchvision / xformers come from the PyTorch CUDA index first (see the setup script).
 cuda-python~=12.8
 diffusers @ git+https://github.com/varshith15/diffusers.git@3e3b72f557e91546894340edabc845e894f00922
 transformers==4.56.0
 accelerate==1.10.0
+peft==0.17.1
 huggingface_hub==0.35.0
 fire==0.6.0
 omegaconf==2.3.0
