@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-86 換人／換主題不殘留上一位的畫面  [x]
+- 做了什麼：`GenResult.pending`：V2 還沒有解碼時回傳 pending（image 只是輸入），booth 收到 pending 沿用上一張輸出、不顯示原始相機。V2 換主題改用 `keep_last=True`（D-21：換主題不閃回真人）。新增可選的 `reset_stream()`（V2、RemoteGenerator；伺服器協定 `reset`）；booth 每次進入 IDLE 呼叫它並清掉 `GenWorker` 的最後結果與 `last_frame`，IDLE→LIVE 再清一次 worker（避免 IDLE 期間仍在途的舊請求結果）。SPEC 3 已補欄位說明。來源：總報告 H2、H3、D4。
+- 量測數字：Mac 單元測試通過（V2 假 pipeline、remote、booth 情境 enter_exit）。
+- 問題與處理：重設放在「進入 IDLE」而不是「IDLE→LIVE」，prepare 的成本落在沒人看的時段（D4 的合併裁決）。`tests/test_app.py::test_passthrough_pipeline_reaches_30fps` 在這台 Mac 負載高時（load ≈ 4）原本的程式碼也會失敗，是既有的時間敏感測試，沒有修改。
+- 下一輪注意事項：`[CUDA]` 實機確認新訪客入場時第一張是待機畫面而不是上一位的生成；若 IDLE 期間 prepare 拖到入場後，再考慮 IDLE 持續數秒後才 reset。
+
 ## 2026-12-07  T-85 V2 chunk 例外時幀 id 不錯位  [x]
 - 做了什麼：`_decode` 丟例外時，在 lock 內取出這個 chunk 剛推入的幀 id（同 epoch 才取）。`video is None` 分支不變，因為那是管線延遲，幀會在後面的 chunk 輸出，id 要留著對齊。來源：shared/analysis/總報告.md H1（6 份分析中 3 份指出）。
 - 量測數字：Mac 單元測試通過；修正前新測試失敗（第 2 個 chunk 失敗後，第 3 個 chunk 的輸出被標成第 2 個 chunk 的來源幀）。

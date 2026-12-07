@@ -93,7 +93,10 @@ class GenResult:
     image: np.ndarray  # (h, w, 3) uint8 RGB
     latency_ms: float
     skipped: bool  # 相似度過濾器略過時為 True（沿用上一幀）
+    pending: bool  # 影片型生成器還沒有任何解碼（T-86）：image 只是輸入，booth 沿用上一張輸出，不顯示原始相機
 ```
+
+生成器可選方法 `reset_stream()`（T-86）：清掉影片型生成器（V2）的所有時間狀態，包括最後一張解碼。booth 每次進入 IDLE 都會呼叫（新訪客不會看到上一位），也會清掉 GenWorker 的最後結果；伺服器協定對應 `{"type": "reset"}`。換主題保留最後一張解碼直到新主題出圖。
 
 ## 4. 模組規格
 

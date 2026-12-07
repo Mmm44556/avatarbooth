@@ -55,3 +55,6 @@ class GenResult:
     image: np.ndarray  # (h, w, 3) uint8 RGB
     latency_ms: float
     skipped: bool = False  # similarity filter reused the previous frame
+    # nothing generated yet (a video stream warming up): ``image`` is only the input; the
+    # booth keeps its previous output instead of showing the raw camera (T-86)
+    pending: bool = False

@@ -153,6 +153,12 @@ class GenWorker:
         with self._lock:
             return self._result
 
+    def clear(self) -> None:
+        """Forget the last result and any queued request (a new visitor starts clean)."""
+        with self._lock:
+            self._result = None
+            self._pending = None
+
     def _run(self) -> None:
         while True:
             with self._lock:
@@ -349,6 +355,9 @@ class BoothApp:
                 return None, info
             self.gen_healthy = True
             info.update(gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped)
+            if res.pending:
+                info["gen_pending"] = True
+                return None, info
             return self._finish(res, self._conds.get(res.frame_id, cond)), info
         self.worker.submit(req, cond)
         stalled = self.worker.stalled_s()
@@ -369,7 +378,27 @@ class BoothApp:
         info.update(
             gen_frame=res.frame_id, gen_latency_ms=round(res.latency_ms, 3), gen_skipped=res.skipped
         )
+        if res.pending:  # a video stream with no decode yet: keep the previous output
+            info["gen_pending"] = True
+            return None, info
         return self._finish(res, self._conds.get(res.frame_id, ctx)), info
+
+    def _reset_generation(self, stream: bool) -> dict[str, Any]:
+        """New visitor: nothing of the previous one may show (T-86, privacy).
+        ``stream``: also reset the generator's temporal state (on entering IDLE, so a video
+        generator re-prepares while nobody watches)."""
+        if self.worker is not None:
+            self.worker.clear()
+        if not stream:
+            return {}
+        reset = getattr(self.gen, "reset_stream", None)
+        if not callable(reset):
+            return {}
+        try:
+            reset()
+        except GenerationError as e:
+            return {"gen_reset_error": str(e)}
+        return {"gen_reset": True}
 
     def _finish(self, res: GenResult, cond: Conditioned) -> np.ndarray:
         image = res.image
@@ -453,17 +482,23 @@ class BoothApp:
             self.set_theme(self.themes.next_id(self.theme.id, self._theme_requests.popleft()))
         step = self.state.update(vis, self.gen_healthy, self.pending_keys)
         self.pending_keys = []
+        reset_info: dict[str, Any] = {}
         for tr in step.transitions:
             if tr.src is State.CONSENT and tr.dst is State.COUNTDOWN:
                 self._consent = True
             elif tr.dst in (State.LIVE, State.IDLE, State.MAINTENANCE):
                 self._consent = False  # declined, timed out, finished or interrupted
+            if tr.dst is State.IDLE and tr.src is not State.IDLE:
+                reset_info.update(self._reset_generation(stream=True))
+                self.last_frame = None
+            elif tr.src is State.IDLE and tr.dst is State.LIVE:
+                reset_info.update(self._reset_generation(stream=False))
         actions = self._apply(step.actions)
         self._purge_photos()
         t1 = self.clock()
         stages["state"] = round((t1 - t0) * 1000, 3)
 
-        info: dict[str, Any] = {}
+        info: dict[str, Any] = dict(reset_info)
         frame: np.ndarray | None = None
         shown_src: int | None = None  # frame id whose camera image the output shows
         gen_input: np.ndarray | None = None  # HUD inset only; never stored
@@ -479,7 +514,8 @@ class BoothApp:
             self._t_temporal = self._t_compose = self._t_safety = 0.0
             self._safety_info = {}
             tg = self.clock()
-            frame, info = self._generate(cond, fid, ts)
+            frame, gen_info = self._generate(cond, fid, ts)
+            info.update(gen_info)
             info.update(self._safety_info)
             total_gen = (self.clock() - tg) * 1000
             stages["temporal"] = round(self._t_temporal, 3)

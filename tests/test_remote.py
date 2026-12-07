@@ -122,6 +122,34 @@ def test_600_frames_no_loss(server, transport: str) -> None:
         client.close()
 
 
+def test_reset_and_pending_are_forwarded() -> None:
+    """T-86: the reset request reaches reset_stream; pending results keep their flag."""
+
+    class Stream(PassthroughGenerator):
+        resets = 0
+
+        def reset_stream(self) -> None:
+            self.resets += 1
+
+        def generate(self, req: GenRequest) -> GenResult:
+            return GenResult(req.frame_id, req.image, 0.0, pending=True)
+
+    gen = Stream()
+    srv = GenServer(gen, "tcp://127.0.0.1:*")
+    endpoint = srv.start()
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_ms": 20}, daemon=True)
+    t.start()
+    client = RemoteGenerator(endpoint)
+    try:
+        client.reset_stream()
+        assert gen.resets == 1
+        assert client.generate(_req(0, _img())).pending
+    finally:
+        client.close()
+        srv.stop()
+        t.join(2)
+
+
 def test_theme_hot_switch_and_controls(server) -> None:
     endpoint, gen = server
     client = RemoteGenerator(endpoint)

@@ -401,6 +401,29 @@ def test_chunk_error_does_not_shift_later_frame_ids() -> None:
         g.close()
 
 
+def test_pending_until_first_decode_and_theme_swap_keeps_last() -> None:
+    """T-86: no decode yet -> pending (the booth never shows the raw camera); a theme swap
+    holds the last decode; reset_stream (new visitor) forgets it."""
+    g, pipe = _gen(FakePipeline(chunk_size=2))
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        assert g.generate(_req(src, 0)).pending
+        for i in range(1, 3):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        first = g.generate(_req(src, 3))
+        assert not first.pending and first.image.mean() < 80
+        g.load_theme(ThemeParams(prompt="other", params_version=1))
+        held = g.generate(_req(src, 4))
+        assert not held.pending and held.image.mean() < 80  # last decode, not the camera
+        _wait(lambda: pipe.prompts[-1] == "other")
+        g.reset_stream()
+        _wait(lambda: len(pipe.prompts) == 3)
+        assert g.generate(_req(src, 5)).pending
+    finally:
+        g.close()
+
+
 def test_sink_refresh_when_the_scene_leaves_the_first_frames() -> None:
     g, pipe = _gen(FakePipeline(chunk_size=2), refresh_changed=0.5, refresh_min_s=0.0)
     try:

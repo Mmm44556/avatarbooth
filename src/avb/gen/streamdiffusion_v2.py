@@ -209,7 +209,15 @@ class StreamDiffusionV2Generator:
         self.theme = theme
         with self._lock:
             self._pending_theme = theme
-            self._reset_locked()
+            # hold the last decode until the new theme decodes: never flash the camera (D-21)
+            self._reset_locked(keep_last=True)
+
+    def reset_stream(self) -> None:
+        """New visitor (booth went IDLE): forget everything, including the last decode, so
+        the next person never sees the previous one; re-prepare while nobody watches."""
+        with self._lock:
+            self._pending_theme = self.theme
+            self._reset_locked(keep_last=False)
 
     # ------------------------------------------------------------------ per frame
 
@@ -237,13 +245,14 @@ class StreamDiffusionV2Generator:
                 self._last_id, self._last = self._out.popleft()
                 self.stats["shown"] += 1
             last, last_id = self._last, self._last_id
-        shown = img if last is None else last
-        frame = _resize(shown, img.shape[1], img.shape[0])
         latency = (time.perf_counter() - t0) * 1000.0
         self._frames += 1
         self._last_latency_ms = latency
+        if last is None:  # nothing decoded yet: the booth keeps its previous output
+            return GenResult(req.frame_id, img, latency, pending=True)
+        frame = _resize(last, img.shape[1], img.shape[0])
         # frame_id = the camera frame this decode came from (the booth matches its mask)
-        src = req.frame_id if last is None or last_id is None else last_id
+        src = req.frame_id if last_id is None else last_id
         return GenResult(src, frame, latency, skipped=False)
 
     def _keep_input_locked(self, ts_ms: int) -> bool:

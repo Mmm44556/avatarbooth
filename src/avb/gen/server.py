@@ -104,6 +104,11 @@ class GenServer:
             if kind == "warmup":
                 self.generator.warmup()
                 return {"ok": True}, []
+            if kind == "reset":
+                reset = getattr(self.generator, "reset_stream", None)
+                if callable(reset):
+                    reset()
+                return {"ok": True}, []
             raise P.ProtocolError(f"unknown request type {kind!r}")
         except Exception as e:  # report, keep serving
             self.errors += 1
@@ -129,6 +134,7 @@ class GenServer:
             "frame_id": res.frame_id,
             "latency_ms": res.latency_ms,
             "skipped": res.skipped,
+            "pending": res.pending,
         }
         enc = h.get("reply_encoding", "raw")
         if enc == "shm":

@@ -216,7 +216,7 @@
 - 做什麼：`_decode` 丟例外時取出這個 chunk 的幀 id；`video is None`（管線延遲）分支維持不取出。
 - 驗收：假 pipeline 在第 2 個 chunk 丟例外後，之後每張輸出的 `frame_id` 都是它真正來源的相機幀。
 
-### [ ] T-86 換人／換主題不殘留上一位的畫面（H2、H3、D4）
+### [x] T-86 換人／換主題不殘留上一位的畫面（H2、H3、D4）
 - deps：T-35, T-52
 - 做什麼：`GenResult.pending`（還沒有生成結果）；V2 沒有解碼結果時回傳 `pending=True`，不回傳相機畫面；booth 收到 pending 時沿用上一張輸出。換主題保留最後一張。新增可選的 `reset_stream()`（V2 與 remote 實作，伺服器協定 `reset`）；booth 進入 IDLE 時重設生成串流並清掉 GenWorker 的最後結果。
 - 驗收：第二位訪客進場後第一張輸出不是第一位訪客的生成畫面；換主題期間不輸出相機畫面；Passthrough／SD1.5 路徑行為不變。

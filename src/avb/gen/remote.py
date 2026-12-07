@@ -162,10 +162,19 @@ class RemoteGenerator:
         else:
             out = P.decode_image(frames[ref["frame"]].buffer, ref["shape"], ref["encoding"])
         rtt = (time.perf_counter() - t0) * 1000.0
-        return GenResult(int(reply["frame_id"]), out, rtt, bool(reply.get("skipped", False)))
+        return GenResult(
+            int(reply["frame_id"]),
+            out,
+            rtt,
+            bool(reply.get("skipped", False)),
+            bool(reply.get("pending", False)),
+        )
 
     def warmup(self) -> None:
         self._call({"type": "warmup"})
+
+    def reset_stream(self) -> None:
+        self._call({"type": "reset"})
 
     def health(self) -> dict[str, Any]:
         try:

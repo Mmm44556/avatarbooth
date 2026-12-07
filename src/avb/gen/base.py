@@ -77,3 +77,6 @@ class Generator(Protocol):
     def health(self) -> dict[str, Any]: ...
 
     def close(self) -> None: ...
+
+    # Optional (looked up with getattr): ``reset_stream()`` drops all temporal state of a
+    # video generator (V2) for a new visitor. Frame-by-frame generators do not need it.

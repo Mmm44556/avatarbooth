@@ -383,3 +383,68 @@ def test_cutout_uses_generated_outline_and_empty_scene(tmp_path: Path, synthetic
     plate = app._clean_plate
     assert plate is not None  # enter_exit starts with an empty scene
     assert any(c is plate for _m, c in used)
+
+
+# ------------------------------------------------------------- T-86 new visitor / pending
+
+
+class StreamGen(PassthroughGenerator):
+    """A video-like generator: nothing for the first ``warm`` frames after each reset."""
+
+    def __init__(self, warm: int = 3) -> None:
+        super().__init__()
+        self.warm, self.left, self.resets = warm, warm, 0
+
+    def reset_stream(self) -> None:
+        self.resets += 1
+        self.left = self.warm
+
+    def generate(self, req: GenRequest) -> GenResult:
+        if self.left > 0:
+            self.left -= 1
+            return GenResult(req.frame_id, req.image, 0.0, pending=True)
+        return super().generate(req)
+
+
+def test_pending_result_keeps_previous_output(tmp_path: Path, synthetic_dir: Path) -> None:
+    gen = StreamGen(warm=3)
+    app, log = _app(tmp_path, synthetic_dir, "enter_exit", gen=gen)
+    app.run()
+    app.close()
+    recs = _records(log)
+    pending = [r for r in recs if r.get("gen_pending")]
+    assert len(pending) == 3
+    # nothing generated is on screen for those frames: no capture->output latency for them
+    assert all("latency_ms" not in r for r in pending)
+    assert any("latency_ms" in r for r in recs if r["state"] == "LIVE")
+
+
+def test_entering_idle_resets_the_generator_stream(tmp_path: Path, synthetic_dir: Path) -> None:
+    gen = StreamGen(warm=2)
+    app, log = _app(tmp_path, synthetic_dir, "enter_exit", gen=gen, **{"state.live_to_idle_s": 0.1})
+    app.run()
+    app.close()
+    recs = _records(log)
+    to_idle = [r for r in recs if any(t.endswith(":zone empty") for t in r.get("transitions", []))]
+    assert to_idle and gen.resets == len(to_idle)
+    assert all(r.get("gen_reset") for r in to_idle)
+
+
+def test_gen_worker_clear_forgets_the_last_result() -> None:
+    from avb.booth.app import GenWorker
+
+    w = GenWorker(PassthroughGenerator())
+    try:
+        img = np.zeros((8, 8, 3), np.uint8)
+        w.submit(GenRequest(0, 0, img, {}, "t", 0), None)
+        for _ in range(200):
+            if w.latest() is not None:
+                break
+            import time
+
+            time.sleep(0.005)
+        assert w.latest() is not None
+        w.clear()
+        assert w.latest() is None
+    finally:
+        w.close()
