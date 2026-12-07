@@ -410,6 +410,7 @@ class BoothApp:
         info: dict[str, Any] = {}
         frame: np.ndarray | None = None
         shown_src: int | None = None  # frame id whose camera image the output shows
+        gen_input: np.ndarray | None = None  # HUD inset only; never stored
         active = self.force_live or self.state.state in ACTIVE
         if self.state.state is State.MAINTENANCE and not self.force_live:
             frame = self._dark
@@ -417,6 +418,7 @@ class BoothApp:
         elif active:
             tc = self.clock()
             cond = self.conditioner(rgb, vis)
+            gen_input = cond.image
             stages["conditioning"] = round((self.clock() - tc) * 1000, 3)
             self._t_temporal = self._t_compose = self._t_safety = 0.0
             self._safety_info = {}
@@ -459,7 +461,12 @@ class BoothApp:
                 retention_hours=self.cfg.photo.retention_hours,
                 share_url=self._share_url(),
             )
-            shown = self.ui.render(frame, view, self._last_record if self.hud_on else None)
+            inset = None
+            if self.hud_on and gen_input is not None:
+                inset = gen_input[:, ::-1] if self.compositor.mirror else gen_input
+            shown = self.ui.render(
+                frame, view, self._last_record if self.hud_on else None, hud_input=inset
+            )
             stages["ui"] = round((self.clock() - tu) * 1000, 3)
         to = self.clock()
         keys = self.output.write(shown, ts)

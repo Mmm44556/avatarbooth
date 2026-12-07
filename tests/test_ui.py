@@ -191,3 +191,15 @@ def test_language_and_fonts(tmp_path: Path) -> None:
         assert o.language == "zh-TW"
         layer = o.layer(UIView("IDLE"))[1]
         assert layer.max() > 0  # CJK text was rendered
+
+
+def test_hud_input_inset_only_with_hud() -> None:
+    o = UIOverlay(320, 180, language="en", hints=False)
+    frame = np.zeros((180, 320, 3), np.uint8)
+    inset = np.full((48, 84, 3), 200, np.uint8)
+    view = UIView("LIVE", "X")
+    plain = o.render(frame, view, None, hud_input=inset)
+    assert plain[30:60, 240:300].max() < 50  # no HUD -> no inset
+    shown = o.render(frame, view, {"stages_ms": {}}, hud_input=inset)
+    assert shown[30:60, 240:300].mean() > 150  # top-right corner shows the input
+    assert frame.max() == 0  # the composed frame (photos) is untouched

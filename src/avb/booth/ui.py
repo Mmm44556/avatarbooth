@@ -230,8 +230,17 @@ class UIOverlay:
 
     # ------------------------------------------------------------------ render
 
-    def render(self, frame: np.ndarray, v: UIView, hud: dict[str, Any] | None = None) -> np.ndarray:
-        """A new frame with the UI (and HUD, if given) on top; ``frame`` is not modified."""
+    def render(
+        self,
+        frame: np.ndarray,
+        v: UIView,
+        hud: dict[str, Any] | None = None,
+        hud_input: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """A new frame with the UI (and HUD, if given) on top; ``frame`` is not modified.
+
+        ``hud_input``: the image sent to the generator, shown as a corner inset with the
+        HUD so operators can tell a dark / backlit camera from a generation artefact."""
         if v.state == "CAPTURE":  # camera flash
             out = cv2.addWeighted(frame, 0.3, np.full_like(frame, 255), 0.7, 0.0)
         else:
@@ -241,6 +250,8 @@ class UIOverlay:
                 out[y0:y1] = blend_over(out[y0:y1], rgb[y0:y1], alpha[y0:y1])
         if hud is not None:
             draw_hud(out, hud_lines(hud))
+            if hud_input is not None:
+                draw_inset(out, hud_input, "gen input")
         return out
 
 
@@ -264,6 +275,30 @@ def hud_lines(rec: dict[str, Any]) -> list[str]:
     if "gen_error" in rec:
         lines.append(f"gen error: {str(rec['gen_error'])[:40]}")
     return lines
+
+
+def draw_inset(img: np.ndarray, inset: np.ndarray, label: str, frac: float = 0.28) -> None:
+    """Draw ``inset`` (any size, RGB) in the top-right corner of ``img``, in place."""
+    h, w = img.shape[:2]
+    iw = max(16, int(w * frac))
+    ih = max(16, int(iw * inset.shape[0] / max(inset.shape[1], 1)))
+    ih = min(ih, h // 2)
+    m = max(4, w // 100)
+    x0, y0 = w - iw - m, int(h * 0.12)
+    y0 = min(y0, h - ih - m)
+    img[y0 : y0 + ih, x0 : x0 + iw] = cv2.resize(inset, (iw, ih), interpolation=cv2.INTER_AREA)
+    cv2.rectangle(img, (x0 - 1, y0 - 1), (x0 + iw, y0 + ih), (120, 255, 120), 2)
+    scale = max(0.4, h / 1920 * 0.9)
+    cv2.putText(
+        img,
+        label,
+        (x0 + 6, y0 + int(24 * scale / 0.9)),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        scale,
+        (120, 255, 120),
+        1,
+        cv2.LINE_AA,
+    )
 
 
 def draw_hud(img: np.ndarray, lines: list[str]) -> None:
