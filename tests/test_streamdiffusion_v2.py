@@ -44,60 +44,135 @@ def _cfg(**kw) -> V2BackendConfig:
 
 
 def _gen(
-    pipe: FakePipeline | None = None, theme: ThemeParams | None = None
+    pipe: FakePipeline | None = None, theme: ThemeParams | None = None, **kw
 ) -> tuple[StreamDiffusionV2Generator, FakePipeline]:
     pipe = pipe or FakePipeline()
     g = StreamDiffusionV2Generator(
-        _cfg(), theme=theme, pipeline_factory=lambda _c: pipe, require_cuda=False
+        _cfg(**kw), theme=theme, pipeline_factory=lambda _c: pipe, require_cuda=False
     )
     return g, pipe
 
 
-def _req(img: np.ndarray, fid: int = 0) -> GenRequest:
-    return GenRequest(fid, fid * 33, img, {}, "t", 0)
+def _req(img: np.ndarray, fid: int = 0, fps: float = 16.0) -> GenRequest:
+    """PTS spaced at ``fps`` (default: the model rate, so every frame is kept)."""
+    return GenRequest(fid, int(np.ceil(fid * 1000.0 / fps)), img, {}, "t", 0)
 
 
-def test_holds_camera_until_first_chunk_then_inverts() -> None:
-    g, pipe = _gen(FakePipeline(chunk_size=2, width=8, height=8))
+def _wait(cond, timeout: float = 2.0) -> None:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        if cond():
+            return
+        time.sleep(0.005)
+    raise AssertionError("timed out")
+
+
+def test_holds_camera_until_first_chunk_then_shows_decode() -> None:
+    g, pipe = _gen(FakePipeline(chunk_size=2))
     src = np.full((16, 16, 3), 200, np.uint8)
-    a = g.generate(_req(src, 0)).image
-    b = g.generate(_req(src, 1)).image
-    assert a.shape == (16, 16, 3) and a.mean() > 150  # still the camera
-    assert b.mean() > 150
-    c = g.generate(_req(src, 2)).image  # 1 + chunk_size = 3
-    assert len(pipe.chunks) == 1 and pipe.chunks[0].shape == (3, 8, 8, 3)
-    assert c.mean() < 80  # inverted
+    try:
+        for i in range(3):  # 1 + chunk_size = 3 frames for the first chunk
+            img = g.generate(_req(src, i)).image
+            assert img.shape == (16, 16, 3) and img.mean() > 150  # still the camera
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        assert pipe.chunks[0].shape == (3, 8, 8, 3)
+        assert g.generate(_req(src, 3)).image.mean() < 80  # inverted, right away
+    finally:
+        g.close()
 
 
-def test_later_chunks_use_chunk_size_only() -> None:
-    g, pipe = _gen(FakePipeline(chunk_size=2, width=8, height=8))
-    src = np.full((8, 8, 3), 10, np.uint8)
-    for i in range(3):
-        g.generate(_req(src, i))
-    assert len(pipe.chunks) == 1
-    for i in range(3, 5):
-        g.generate(_req(src, i))
-    assert len(pipe.chunks) == 2
-    assert pipe.chunks[1].shape[0] == 2
+def test_generate_never_waits_for_a_chunk() -> None:
+    class Slow(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            time.sleep(0.4)
+            return super().process_chunk(frames)
+
+    g, _pipe = _gen(Slow(chunk_size=2))
+    src = np.full((8, 8, 3), 100, np.uint8)
+    try:
+        t0 = time.perf_counter()
+        for i in range(6):
+            g.generate(_req(src, i))
+        assert time.perf_counter() - t0 < 0.2
+    finally:
+        g.close()
+
+
+def test_later_chunks_are_contiguous_chunk_size() -> None:
+    g, pipe = _gen(FakePipeline(chunk_size=2))
+    try:
+        for i in range(7):
+            g.generate(_req(np.full((8, 8, 3), i * 10, np.uint8), i))
+            time.sleep(0.01)
+        _wait(lambda: len(pipe.chunks) == 3)
+        firsts = [int(c[:, 0, 0, 0].tolist()[0]) for c in pipe.chunks]
+        assert [c.shape[0] for c in pipe.chunks] == [3, 2, 2]
+        assert firsts == [0, 30, 50]  # no frame skipped between chunks
+    finally:
+        g.close()
+
+
+def test_camera_is_kept_on_the_model_fps_grid() -> None:
+    g, _pipe = _gen(FakePipeline(chunk_size=8), fps=15)
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(9):  # 30 fps camera for 0.3 s -> 5 frames at 15 fps
+            g.generate(_req(src, i, fps=30))
+        assert g.health()["buffered"] == 5
+    finally:
+        g.close()
+
+
+def test_input_grid_follows_a_slow_gpu() -> None:
+    """GPU sustaining ~5 fps: keep frames ~200 ms apart instead of bursts with jumps."""
+    g, _pipe = _gen(FakePipeline(chunk_size=8), fps=16)
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        g._gpu_fps = 5.0  # as measured from process_chunk
+        for i in range(16):  # 1 s of camera at 16 fps
+            g.generate(_req(src, i))
+        assert g.health()["buffered"] == 5
+    finally:
+        g.close()
+
+
+def test_gpu_rate_is_measured() -> None:
+    class Slow(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            time.sleep(0.05 * len(frames))  # ~20 frames/s
+            return super().process_chunk(frames)
+
+    g, _pipe = _gen(Slow(chunk_size=2), fps=30)
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(3):
+            g.generate(_req(src, i, fps=30))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        assert g.health()["gpu_fps"] < 29
+    finally:
+        g.close()
 
 
 def test_theme_swap_resets_buffer_and_sets_noise() -> None:
     g, pipe = _gen(theme=ThemeParams(prompt="navy jersey", strength=0.7))
-    assert pipe.prompts[0] == "navy jersey" and pipe.noise_scale == pytest.approx(0.7)
-    src = np.zeros((8, 8, 3), np.uint8)
-    g.generate(_req(src, 0))
-    g.load_theme(ThemeParams(prompt="orange jersey", strength=0.9, params_version=2))
-    assert pipe.prompts[-1] == "orange jersey" and pipe.noise_scale == pytest.approx(0.9)
-    assert g.health()["params_version"] == 2
-    g.generate(_req(src, 1))
-    assert len(pipe.chunks) == 0  # buffer was cleared
+    try:
+        assert pipe.prompts[0] == "navy jersey" and pipe.noise_scale == pytest.approx(0.7)
+        src = np.zeros((8, 8, 3), np.uint8)
+        g.generate(_req(src, 0))
+        g.load_theme(ThemeParams(prompt="orange jersey", strength=0.9, params_version=2))
+        _wait(lambda: pipe.prompts[-1] == "orange jersey")
+        assert pipe.noise_scale == pytest.approx(0.9)
+        assert g.health()["params_version"] == 2 and g.health()["buffered"] == 0
+    finally:
+        g.close()
 
 
 def test_health_and_close() -> None:
     g, pipe = _gen()
     g.warmup()
     h = g.health()
-    assert h["ok"] and h["backend"] == "streamdiffusionv2" and h["chunk_size"] == 2
+    assert h["ok"] and h["worker"] and h["backend"] == "streamdiffusionv2"
+    assert h["chunk_size"] == 2 and h["queued"] == 0  # warm-up frames are not shown
     g.close()
     assert pipe.closed
 
@@ -168,13 +243,18 @@ def test_newest_chunk_replaces_unplayed_frames() -> None:
             n = len(self.chunks)
             return np.stack([np.full(frames.shape[1:], 10 * n + i, np.uint8) for i in range(4)])
 
-    pipe = Counting(chunk_size=2)
-    g = StreamDiffusionV2Generator(_cfg(), pipeline_factory=lambda _c: pipe, require_cuda=False)
+    g, pipe = _gen(Counting(chunk_size=2))
     src = np.full((8, 8, 3), 200, np.uint8)
-    shown = [float(g.generate(_req(src, i)).image.mean()) for i in range(5)]
-    # chunk 1 after 3 frames (10, 11 shown), chunk 2 after 2 more -> 20 at once, not 12
-    assert shown[2:] == [10.0, 11.0, 20.0]
-    assert g.health()["queued"] == 3
+    try:
+        for i in range(3):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        assert g.generate(_req(src, 3)).image.mean() == 10
+        g.generate(_req(src, 4))  # completes chunk 2
+        _wait(lambda: g.health()["chunks_out"] == 2)
+        assert g.generate(_req(src, 5)).image.mean() == 20  # not 11
+    finally:
+        g.close()
 
 
 def test_chunk_error_keeps_serving_and_reports() -> None:
@@ -182,14 +262,38 @@ def test_chunk_error_keeps_serving_and_reports() -> None:
         def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
             raise RuntimeError("shape mismatch")
 
-    g = StreamDiffusionV2Generator(
-        _cfg(), pipeline_factory=lambda _c: Boom(chunk_size=2), require_cuda=False
-    )
+    g, _pipe = _gen(Boom(chunk_size=2))
     src = np.full((8, 8, 3), 200, np.uint8)
-    for i in range(3):
-        assert g.generate(_req(src, i)).image.mean() > 150  # still the camera
-    h = g.health()
-    assert not h["ok"] and "shape mismatch" in h["error"] and h["chunk_errors"] == 1
+    try:
+        for i in range(3):
+            assert g.generate(_req(src, i)).image.mean() > 150  # still the camera
+        _wait(lambda: g.health()["chunk_errors"] == 1)
+        h = g.health()
+        assert not h["ok"] and "shape mismatch" in h["error"] and h["worker"]
+    finally:
+        g.close()
+
+
+def test_gpu_thread_survives_a_failing_prepare() -> None:
+    class BadTheme(FakePipeline):
+        def prepare(self, prompt: str) -> None:
+            super().prepare(prompt)
+            if prompt == "boom":
+                raise RuntimeError("CUDA out of memory")
+
+    g, pipe = _gen(BadTheme(chunk_size=2))
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        g.load_theme(ThemeParams(prompt="boom"))
+        _wait(lambda: g.health()["chunk_errors"] >= 1)
+        assert g.health()["worker"] and "out of memory" in g.health()["error"]
+        g.load_theme(ThemeParams(prompt="ok"))
+        for i in range(3):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        assert g.health()["ok"]
+    finally:
+        g.close()
 
 
 @pytest.mark.parametrize("failure", ["raise", "none"])
@@ -205,29 +309,25 @@ def test_stalled_stream_raises_and_reprepares(failure: str) -> None:
                 return None
             return super().process_chunk(frames)
 
-    pipe = FirstOnly(chunk_size=2)
-    g = StreamDiffusionV2Generator(
-        _cfg(stall_s=0.05), pipeline_factory=lambda _c: pipe, require_cuda=False
-    )
+    g, pipe = _gen(FirstOnly(chunk_size=2), stall_s=0.05)
     src = np.full((8, 8, 3), 200, np.uint8)
-    for i in range(5):  # chunk 1 decodes, chunk 2 fails
-        g.generate(_req(src, i))
-    assert g.health()["chunks_out"] == 1 and g.health()["chunks_in"] == 2
-    time.sleep(0.1)
-    with pytest.raises(GenerationError, match="stream reset"):
-        g.generate(_req(src, 6))
-    assert g.health()["stall_resets"] == 1 and len(pipe.prompts) == 2
-    for i in range(7, 10):  # re-prepared stream decodes again
-        g.generate(_req(src, i))
-    assert g.health()["chunks_out"] == 2
-
-
-def test_warmup_frames_are_not_shown() -> None:
-    g, _pipe = _gen(FakePipeline(chunk_size=2))
-    g.warmup()
-    src = np.full((8, 8, 3), 200, np.uint8)
-    assert g.generate(_req(src, 0)).image.mean() > 150  # camera, not a black warm-up decode
-    assert g.health()["frames"] == 1
+    try:
+        for i in range(3):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        for i in range(3, 5):
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_in"] == 2)
+        time.sleep(0.1)
+        with pytest.raises(GenerationError, match="stream reset"):
+            g.generate(_req(src, 5))
+        _wait(lambda: len(pipe.prompts) == 2)
+        assert g.health()["stall_resets"] == 1
+        for i in range(6, 9):  # re-prepared stream decodes again
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 2)
+    finally:
+        g.close()
 
 
 def test_factory_passes_v2_settings(tmp_path: Path, monkeypatch) -> None:
@@ -242,8 +342,10 @@ def test_factory_passes_v2_settings(tmp_path: Path, monkeypatch) -> None:
         models_dir=str(tmp_path),
     )
     assert isinstance(g, StreamDiffusionV2Generator)
-    assert g.cfg.fps == 12 and g.cfg.stall_s == 2.0
-    g.close()
+    try:
+        assert g.cfg.fps == 12 and g.cfg.stall_s == 2.0 and g.health()["worker"]
+    finally:
+        g.close()
 
 
 @pytest.mark.cuda

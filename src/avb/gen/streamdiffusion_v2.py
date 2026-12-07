@@ -1,9 +1,9 @@
 """StreamDiffusionV2 live video-to-video backend (T-35.b). CUDA / Linux host.
 
 The booth talks to every generator one frame at a time. V2 works in chunks
-(``4 * num_frame_per_block`` frames). This adapter buffers camera frames, runs a
-chunk when it is full, and shows each decoded frame as soon as it exists (no playback
-delay); between chunks it holds the newest decoded frame so the LED never goes black.
+(``4 * num_frame_per_block`` frames). A GPU thread runs the chunks; ``generate()``
+only adds the camera frame (kept on an even time grid) and returns the newest decode,
+with no playback delay.
 
 ``torch`` / ``streamdiffusionv2`` are imported only when the generator is built.
 Do not put StreamDiffusionV2 in ``uv.lock``: it pins numpy/diffusers versions that
@@ -15,6 +15,7 @@ Prototype only (D-34): CausVid-derived weights are not approved for commercial u
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -85,13 +86,17 @@ def _to_uint8_video(arr: np.ndarray) -> np.ndarray:
 class StreamDiffusionV2Generator:
     """Frame-in / frame-out wrapper around a chunked V2 pipeline.
 
-    ``generate()`` buffers the frame and runs a chunk once the buffer is full (on the
-    caller's thread; the booth's ``GenWorker`` keeps the UI responsive meanwhile). Decoded
-    frames are shown one per call as soon as they exist: there is no playback delay.
+    A GPU thread runs the chunks, so ``generate()`` never blocks on one: it only adds the
+    camera frame and returns the newest decoded frame. There is no playback delay; a new
+    decode replaces frames left from the previous chunk.
 
-    Never freezes silently: if chunks are fed but nothing is decoded for ``stall_s``
-    (exceptions, or a stream that keeps returning None), ``generate()`` raises
-    ``GenerationError`` and re-prepares the stream instead of serving the last frame forever.
+    Temporal continuity: V2 attends to the frames before each chunk, so gaps in its input
+    show up as ghosting. Camera frames are therefore kept on an even PTS grid at the rate
+    the GPU actually sustains (``fps`` at most), instead of bursts with jumps in between.
+
+    Never freezes silently: chunks fed but nothing decoded for ``stall_s`` (exceptions, a
+    stream that keeps returning None, a dead thread) raises ``GenerationError`` and
+    re-prepares the stream instead of serving the last frame forever.
     """
 
     def __init__(
@@ -113,81 +118,181 @@ class StreamDiffusionV2Generator:
             )
         self.cfg = cfg
         self.theme = theme or ThemeParams()
+        self._factory = pipeline_factory or _default_pipeline_factory
+        self._pipe: V2Pipeline | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
         self._buf: list[np.ndarray] = []
         self._out: deque[np.ndarray] = deque()
         self._last: np.ndarray | None = None
         self._warm = False  # first chunk uses 1 + chunk_size frames
+        self._epoch = 0
+        self._pending_theme: ThemeParams | None = None
+        self._next_in_ts: float | None = None  # PTS (ms) of the next camera frame to keep
+        self._last_in_ts: int | None = None
+        self._gpu_fps = float(max(cfg.fps, 1))  # sustained frames/s, measured per chunk
         self._frames = 0
         self._last_latency_ms = 0.0
         self._error: str | None = None
-        # stall watch: chunks fed since the last decoded output, and when that was
         self._fed_since_out = 0
         self._last_out_t = time.monotonic()
         self.stats = {"chunks_in": 0, "chunks_out": 0, "none_chunks": 0, "chunk_errors": 0}
-        self.stats["stall_resets"] = 0
-        self._pipe: V2Pipeline = (pipeline_factory or _default_pipeline_factory)(cfg)
-        self._apply_theme(self.theme)
+        self.stats.update(dropped_in=0, stall_resets=0)
+        self._ready = threading.Event()
+        self._load_error: str | None = None
+        self._worker: threading.Thread | None = threading.Thread(
+            target=self._run, name="avb-v2-gpu", daemon=True
+        )
+        self._worker.start()
+        if not self._ready.wait(timeout=600.0):
+            self._stop.set()
+            raise GenerationError("V2 GPU thread did not start (model load timed out)")
+        if self._load_error:
+            raise GenerationError(self._load_error)
+
+    def _chunk_size(self) -> int:
+        return max(self._pipe.chunk_size if self._pipe is not None else 4, 1)
+
+    def _need(self) -> int:
+        return self._chunk_size() + (0 if self._warm else 1)
 
     def _apply_theme(self, theme: ThemeParams) -> None:
+        assert self._pipe is not None
         set_noise = getattr(self._pipe, "set_noise_scale", None)
         if callable(set_noise):
             set_noise(theme.strength)
         self._pipe.prepare(theme.prompt)
 
-    def _reset_stream(self) -> None:
-        """Drop buffered frames; ``prepare()`` (stream restart) is the caller's job."""
+    def _reset_locked(self) -> None:
+        """Drop buffered frames (caller holds the lock); the GPU thread re-prepares."""
+        self._epoch += 1
         self._buf.clear()
         self._out.clear()
         self._last = None
         self._warm = False
+        self._next_in_ts = None
         self._fed_since_out = 0
         self._last_out_t = time.monotonic()
 
     def load_theme(self, theme: ThemeParams) -> None:
         self.theme = theme
-        self._apply_theme(theme)
-        self._reset_stream()
+        with self._lock:
+            self._pending_theme = theme
+            self._reset_locked()
+
+    # ------------------------------------------------------------------ per frame
 
     def generate(self, req: GenRequest) -> GenResult:
         t0 = time.perf_counter()
         img = req.image
         if img.ndim != 3 or img.shape[2] != 3 or img.dtype != np.uint8:
             raise GenerationError(f"expected (h, w, 3) uint8 image, got {img.shape} {img.dtype}")
-        self._check_stall()
-        self._buf.append(_resize(img, self.cfg.width, self.cfg.height))
-        self._consume_ready_chunk()
-        if self._out:
-            self._last = self._out.popleft()
-        shown = img if self._last is None else self._last
+        self._check_alive()
+        frame_in = None
+        with self._lock:
+            keep = self._keep_input_locked(int(req.timestamp_ms))
+        if keep:
+            frame_in = _resize(img, self.cfg.width, self.cfg.height)
+        with self._lock:
+            if frame_in is not None:
+                self._buf.append(frame_in)
+                extra = len(self._buf) - 2 * (self._chunk_size() + 1)
+                if extra > 0:  # GPU fell behind the grid: keep only recent frames
+                    del self._buf[:extra]
+                    self.stats["dropped_in"] += extra
+            if self._out:
+                self._last = self._out.popleft()
+            last = self._last
+        shown = img if last is None else last
         frame = _resize(shown, img.shape[1], img.shape[0])
         latency = (time.perf_counter() - t0) * 1000.0
         self._frames += 1
         self._last_latency_ms = latency
         return GenResult(req.frame_id, frame, latency, skipped=False)
 
-    def _check_stall(self) -> None:
-        # the very first output may include CUDA warm-up / compile: give it longer
-        limit = self.cfg.stall_s if self.stats["chunks_out"] else max(self.cfg.stall_s, 30.0)
-        idle = time.monotonic() - self._last_out_t
-        if self._fed_since_out == 0 or idle <= limit:
-            return
-        fed = self._fed_since_out
-        self.stats["stall_resets"] += 1
-        self._reset_stream()
-        self._apply_theme(self.theme)
+    def _keep_input_locked(self, ts_ms: int) -> bool:
+        """Keep camera frames on an even PTS grid at min(fps, sustained GPU rate)."""
+        rate = min(float(max(self.cfg.fps, 1)), max(self._gpu_fps, 2.0))
+        interval = 1000.0 / rate
+        if self._last_in_ts is not None and ts_ms < self._last_in_ts:
+            self._next_in_ts = None  # PTS went backwards: new source
+        self._last_in_ts = ts_ms
+        nxt = self._next_in_ts
+        if nxt is not None and ts_ms < nxt:
+            return False
+        # stay on the grid; after a long gap restart it at this frame
+        on_grid = nxt is not None and ts_ms - nxt < interval
+        self._next_in_ts = (nxt + interval) if on_grid else ts_ms + interval
+        return True
+
+    def _check_alive(self) -> None:
+        w = self._worker
+        if w is not None and not w.is_alive() and not self._stop.is_set():
+            raise GenerationError(f"V2 GPU thread stopped: {self._error or 'unknown error'}")
+        with self._lock:
+            # the very first output may include CUDA warm-up / compile: give it longer
+            limit = self.cfg.stall_s if self.stats["chunks_out"] else max(self.cfg.stall_s, 30.0)
+            idle = time.monotonic() - self._last_out_t
+            if self._fed_since_out == 0 or idle <= limit:
+                return
+            fed = self._fed_since_out
+            self.stats["stall_resets"] += 1
+            self._pending_theme = self.theme  # re-prepare on the GPU thread
+            self._reset_locked()
         why = f"; last error: {self._error}" if self._error else ""
         raise GenerationError(
             f"V2 produced no frame for {idle:.1f} s after {fed} chunks; stream reset{why}"
         )
 
-    def _consume_ready_chunk(self) -> None:
-        need = self._pipe.chunk_size + (0 if self._warm else 1)
-        if len(self._buf) < need:
+    # ------------------------------------------------------------------ GPU thread
+
+    def _run(self) -> None:
+        try:
+            self._pipe = self._factory(self.cfg)
+            self._apply_theme(self.theme)
+        except Exception as e:
+            self._load_error = self._error = f"{type(e).__name__}: {e}"
+            self._ready.set()
             return
-        chunk = np.stack(self._buf[:need], axis=0)
-        del self._buf[:need]
-        self.stats["chunks_in"] += 1
-        self._fed_since_out += 1
+        self._ready.set()
+        while not self._stop.is_set():
+            try:
+                self._step()
+            except Exception as e:  # never let the thread die: that froze the LED
+                self._error = f"{type(e).__name__}: {e}"
+                self.stats["chunk_errors"] += 1
+                self._stop.wait(0.1)
+
+    def _step(self) -> None:
+        chunk: np.ndarray | None = None
+        with self._lock:
+            pending, self._pending_theme = self._pending_theme, None
+            need = self._need()
+            if pending is None and len(self._buf) >= need:
+                chunk = np.stack(self._buf[:need], axis=0)  # contiguous, oldest first
+                del self._buf[:need]
+                epoch = self._epoch
+                self.stats["chunks_in"] += 1
+                self._fed_since_out += 1
+        if pending is not None:
+            try:
+                self._apply_theme(pending)
+            except Exception:
+                with self._lock:  # retry unless a newer theme arrived meanwhile
+                    if self._pending_theme is None:
+                        self._pending_theme = pending
+                raise
+            with self._lock:
+                self._last_out_t = time.monotonic()  # prepare time is not a stall
+            return
+        if chunk is None:
+            self._stop.wait(0.003)
+            return
+        self._decode(chunk, epoch)
+
+    def _decode(self, chunk: np.ndarray, epoch: int) -> None:
+        assert self._pipe is not None
+        t0 = time.perf_counter()
         try:
             decoded = self._pipe.process_chunk(chunk)
             video = None if decoded is None else _to_uint8_video(np.asarray(decoded))
@@ -195,52 +300,71 @@ class StreamDiffusionV2Generator:
             self._error = f"{type(e).__name__}: {e}"
             self.stats["chunk_errors"] += 1
             return
+        dt = time.perf_counter() - t0
         self._error = None
-        self._warm = True
-        if video is None:
-            self.stats["none_chunks"] += 1
-            return
-        if video.ndim == 3:
-            video = video[None]
-        # newest decode wins: frames left from an older chunk would show stale motion
-        self._out.clear()
-        self._out.extend(video)
-        self.stats["chunks_out"] += 1
-        self._fed_since_out = 0
-        self._last_out_t = time.monotonic()
+        with self._lock:
+            if epoch != self._epoch:
+                return
+            self._warm = True
+            if dt > 0:  # sustained input rate: frames consumed per second of GPU time
+                self._gpu_fps = 0.7 * self._gpu_fps + 0.3 * (len(chunk) / dt)
+            if video is None:
+                self.stats["none_chunks"] += 1
+                return
+            if video.ndim == 3:
+                video = video[None]
+            self._out.clear()  # newest decode wins: no queue of stale frames
+            self._out.extend(video)
+            self.stats["chunks_out"] += 1
+            self._fed_since_out = 0
+            self._last_out_t = time.monotonic()
 
     def warmup(self) -> None:
         dummy = np.zeros((self.cfg.height, self.cfg.width, 3), np.uint8)
         deadline = time.monotonic() + 120.0
-        for i in range(max(self._pipe.chunk_size * 8, 16)):
-            if self.stats["chunks_out"] or time.monotonic() > deadline:
-                break
-            self.generate(GenRequest(-1 - i, 0, dummy, {}, self.theme.theme_id, 0))
-        warm = self._warm
-        self._reset_stream()  # never show warm-up frames to the guest
-        self._warm = warm  # the pipeline stream itself was not re-prepared
+        while time.monotonic() < deadline and not self.stats["chunks_out"]:
+            with self._lock:
+                if len(self._buf) < self._need():
+                    self._buf.append(dummy)  # bypasses the PTS grid
+            time.sleep(0.01)
+        with self._lock:
+            warm = self._warm
+            self._reset_locked()  # never show warm-up frames to the guest
+            self._warm = warm  # the pipeline stream itself was not re-prepared
         self._frames = 0
 
     def health(self) -> dict[str, Any]:
+        with self._lock:
+            buffered, queued = len(self._buf), len(self._out)
+            out_age = time.monotonic() - self._last_out_t
+            stats = dict(self.stats)
+        alive = self._worker is not None and self._worker.is_alive()
         h: dict[str, Any] = {
-            "ok": self._error is None,
+            "ok": self._error is None and alive,
             "backend": "streamdiffusionv2",
             "theme_id": self.theme.theme_id,
             "params_version": self.theme.params_version,
             "frames": self._frames,
             "last_latency_ms": round(self._last_latency_ms, 3),
-            "chunk_size": self._pipe.chunk_size,
-            "buffered": len(self._buf),
-            "queued": len(self._out),
-            "last_output_age_s": round(time.monotonic() - self._last_out_t, 3),
+            "chunk_size": 0 if self._pipe is None else self._pipe.chunk_size,
+            "buffered": buffered,
+            "queued": queued,
+            "fps": self.cfg.fps,
+            "gpu_fps": round(self._gpu_fps, 2),
+            "last_output_age_s": round(out_age, 3),
+            "worker": alive,
             "checkpoint": self.cfg.checkpoint_folder,
-            **self.stats,
+            **stats,
         }
         if self._error:
             h["error"] = self._error
         return h
 
     def close(self) -> None:
+        if self._worker is not None:
+            self._stop.set()
+            self._worker.join(timeout=5.0)
+            self._worker = None
         close = getattr(self._pipe, "close", None)
         if callable(close):
             close()

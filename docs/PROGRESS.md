@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-07  T-35.b 殘影：V2 輸入時間連續＋HUD 輸入小窗  [~]
+- 做了什麼：(A) HUD 開啟時右上角顯示送進生成器的畫面（只顯示不存檔、照片不含），分辨逆光剪影與生成問題。(B) V2 改由 GPU 執行緒跑 chunk、`generate()` 不阻塞；相機幀依 PTS 以 min(v2_fps, 實測 GPU 速率) 等間隔取樣、chunk 取連續幀。同步版本在 chunk 執行期間 booth 會丟幀，送進 V2 的是「連續幾幀＋一大段跳格」，推測是殘影主因。沒有播放延遲：新解碼立即顯示、舊幀丟棄。
+- 量測數字：Mac fake pipeline 測試通過；CUDA 待測。
+- 下一輪注意事項：NVIDIA 上按 H 看右上小窗：小窗裡人就是暗的 → 逆光／曝光問題（`[camera] manual_exposure`、補光）；小窗正常但輸出暗糊 → 試 strength 0.85、`v2_use_taehv = false`、832×480。health 的 `gpu_fps` 是實際送進模型的速率。
+
 ## 2026-12-07  T-35.b 移除 V2 延遲播放  [~]
 - 做了什麼：拿掉 `gen.v2_delay_s` 與背景 GPU 執行緒、hold 緩衝、播放節奏、PTS 降頻、取最新幀等延遲相關邏輯。V2 回到在 `generate()` 內同步跑 chunk，解碼幀立即顯示；新 chunk 解碼後丟掉上一個 chunk 未播完的幀。保留卡死偵測（`v2_stall_s`）、health 統計、warm-up 幀不播。設定檔仍有 `v2_delay_s` 時啟動會明確提示刪除。
 - 量測數字：Mac fake pipeline 測試通過；CUDA 待測。
