@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-84 角色圖當 img2img 起點  [ ]
+- 做了什麼：主題 `generation.appearance = "character"`（D-33）。`BoothApp._gen_init` 把 `character.png` cover 縮放到生成解析度當 `GenRequest.image`；Conditioning 的鏡頭裁切仍給 pose／遮罩／時間穩定。Canny 與 character 互斥。示範主題維持 camera。
+- 量測數字：Mac 上 `ruff` + `check_licenses` 通過；`pytest -m "not slow"` 373 passed（`test_bench_pipeline` 因本機沒下載 MediaPipe 權重失敗，與本任務無關）。CUDA 目視待 NVIDIA。
+- 問題與處理：這不是 Animate Anyone。角色圖靜止 + pose ControlNet，姿態對齊有上限。合成仍用鏡頭人像遮罩，體型差太多時邊緣會不齊。
+- 下一輪注意事項：Windows 測之前把自創 `character.png` 放進主題資料夾，`appearance = "character"`，`controls = ["pose"]`。NVIDIA 修正已在 main（`37318e4`），這條在 `feat/character-appearance`。
+
 ## 待人工處理
 - [ ] 開發機：專案在 iCloud 同步的 Desktop，會干擾 `.venv`（見 T-11 紀錄）。建議移到非同步資料夾，並升級 uv（目前 0.6.8）
 - [ ] NVIDIA 主機（Windows）：`git clone` 後執行 `powershell -ExecutionPolicy Bypass -File scripts\setup_nvidia.ps1`，doctor 顯示 READY 後執行 `uv run --no-sync python tools/run_booth.py`（詳見 `docs/CUDA_SETUP.md`）。接著跑 `uv run --no-sync pytest -q -m cuda` 與下方「待 CUDA 量測」各項

@@ -267,6 +267,15 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - **啟動**：`tools/run_booth.py` 用 Supervisor 把生成伺服器跑成子程序（D-30 的建議架構），等 ready 之後再用 `remote://127.0.0.1:<port>` 啟動 booth；結束時一起關閉。第一次啟動會載入模型（TensorRT 還要建 engine），所以等待上限是 30 分鐘。
 - **環境檢查**：`tools/doctor.py` 檢查 GPU、VRAM、StreamDiffusion commit、TensorRT、onnxruntime GPU、模型檔、相機、授權，每項都附修正指令。
 
+## D-33 角色圖當外觀、鏡頭只提供動作（選配主題模式）
+預設產品仍是 D-01 的鏡頭 img2img（把使用者畫成主題角色）。主題可設 `generation.appearance = "character"`：
+- **起點**：`layout.character`（預設 `character.png`）cover 縮放到生成解析度，取代鏡頭裁切。
+- **動作**：pose ControlNet 仍由 MediaPipe 骨架圖提供。相似度過濾已經比對 pose 圖，角色圖靜止時人一動仍會生成。
+- **禁止 canny**：canny 會把鏡頭人物輪廓鎖回去，和外觀來源衝突。
+- **不做**：IP-Adapter、FaceID、換臉、把任意 PNG 當每幀精確「就是這個人在做你的動作」（那是 pose transfer 管線）。角色長相靠角色圖 + prompt / LoRA；pose 對齊程度受 SD1.5 ControlNet 限制。
+- **素材**：角色圖必須自創或有商用授權（D-05），不得用真實球員／名人照片。不進 git。
+- 時間穩定與安全擋下時仍用**鏡頭裁切**（光流與 fallback），不用角色圖。
+
 ---
 
 ## 授權表

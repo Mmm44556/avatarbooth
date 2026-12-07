@@ -18,3 +18,8 @@ __pycache__/
 dist/
 build/
 .DS_Store
+# local test portraits (not for git; D-05)
+/ronaldo.jpeg
+/f.jpeg
+/f2.jpeg
+/fake football guy.jpeg

@@ -4,12 +4,13 @@ description = "Night match under violet skies."
 mode = "person_on_plate"
 
 [generation]
-prompt = "a football player wearing a plain deep violet jersey with silver trim and no logos, athletic, stadium floodlights at night, photorealistic, detailed face"
-negative_prompt = "deformed hands, extra limbs"
+prompt = "a football player wearing a plain navy blue jersey and shorts with no logos and no crest, short dark hair, athletic, running, photorealistic, detailed face"
+negative_prompt = "deformed hands, extra limbs, logo, crest, text, watermark, brand"
 strength = 0.5
 guidance_scale = 1.0
 seed = 42
 steps = 2
+appearance = "character"
 controls = ["pose"]
 
 [[generation.controlnet]]
@@ -21,3 +22,6 @@ tint = [70, 40, 160]
 tint_strength = 0.12
 feather_px = 8
 rim_light = 0.3
+
+[layout]
+character = "character.png"

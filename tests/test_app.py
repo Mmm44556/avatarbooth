@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 
 import make_synthetic_fixtures as msf
@@ -30,6 +32,7 @@ class Recorder:
         self.inner = PassthroughGenerator()
         self.themes: list[ThemeParams] = []
         self.requests: list[int] = []
+        self.images: list[np.ndarray] = []
         self.fail_frames = fail_frames
         self.down_probes = down_probes  # health checks until the "restarted" server is up
         self._down = 0
@@ -40,6 +43,7 @@ class Recorder:
 
     def generate(self, req: GenRequest) -> GenResult:
         self.requests.append(req.frame_id)
+        self.images.append(req.image.copy())
         if req.frame_id in self.fail_frames:
             self._down = self.down_probes
             raise GenerationError("simulated crash")
@@ -167,6 +171,57 @@ def test_generator_crash_goes_to_maintenance_and_recovers(
     assert maint and all("generate" not in r["stages_ms"] for r in maint)
     assert recs[-1]["state"] == "LIVE"  # people still there after recovery
     assert s["output_frames"] == s["frames"]  # output never stopped
+
+
+def test_character_appearance_sends_character_not_camera(
+    tmp_path: Path, synthetic_dir: Path
+) -> None:
+    """appearance=character: img2img init is the theme portrait; pose still from camera."""
+    root = tmp_path / "themes"
+    d = root / "char_fc"
+    d.mkdir(parents=True)
+    (d / "theme.toml").write_text(
+        'name = "Char FC"\n'
+        "[generation]\n"
+        'prompt = "a football player in a plain green jersey"\n'
+        'appearance = "character"\n'
+        'controls = ["pose"]\n',
+        encoding="utf-8",
+    )
+    pink = np.full((80, 40, 3), (220, 20, 90), np.uint8)
+    cv2.imwrite(str(d / "character.png"), cv2.cvtColor(pink, cv2.COLOR_RGB2BGR))
+    cv2.imwrite(str(d / "background.png"), np.zeros((32, 18, 3), np.uint8))
+    (root / "_blocklist.txt").write_text("", encoding="utf-8")
+    gen = Recorder()
+    cfg = load_config(
+        None,
+        {
+            "headless": True,
+            "sync": True,
+            "themes_dir": str(root),
+            "theme": "char_fc",
+            **SMALL,
+        },
+    )
+    fx = msf.load_fixture("crossing", synthetic_dir)
+    app = BoothApp(
+        cfg,
+        source=VideoSource(fx.video, realtime=False),
+        vision=GroundTruthVision(fx),
+        generator=gen,
+        output=FileOutput(tmp_path / "out.mp4", fps=30),
+        themes=ThemeLibrary(root),
+        force_live=True,
+    )
+    app.run(max_frames=8)
+    app.close()
+    assert gen.images, "expected at least one generate call"
+    init = gen.images[0]
+    assert init.shape == (cfg.gen.height, cfg.gen.width, 3)
+    # camera crop is a dark synthetic figure; the character plate is saturated pink
+    assert init.mean(axis=(0, 1))[0] > 180
+    assert np.allclose(init.reshape(-1, 3).std(axis=0), 0, atol=1)
+    assert app.theme is not None and app.theme.appearance == "character"
 
 
 def test_theme_switch_by_key_and_no_double_grading(tmp_path: Path, synthetic_dir: Path) -> None:
