@@ -60,6 +60,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_config:
         print(json.dumps(config_to_dict(cfg), indent=2, ensure_ascii=False))
         return 0
+    from avb.core.threads import limit_cpu_threads
+
+    limit_cpu_threads(2)
     return run(cfg, args.log, args.max_frames)
 
 

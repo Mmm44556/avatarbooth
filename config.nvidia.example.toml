@@ -7,18 +7,23 @@ theme = "nebula_comets"
 output = "window"
 
 [camera]
-width = 1920
-height = 1080
+width = 1280
+height = 720
 fps = 30
 
+[vision]
+infer_max_side = 640
+num_poses = 1
+
 [gen]
-width = 512
-height = 896
+width = 384
+height = 672
 transport = "shm"            # same machine: shared memory, no copies over the socket
 acceleration = "xformers"    # stay on xformers until TRT import stubs land; do not install IP-Adapter
 # StreamDiffusionV2 prototype (D-34): run_booth.py --server-generator streamdiffusionv2
 # timeout_ms = 8000
 # watchdog_s = 30
+# restyle_path = true        # auto-on if [server] generator = streamdiffusionv2
 # v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
 # v2_use_taehv = true
 # v2_steps = 2
@@ -38,3 +43,4 @@ retention_hours = 24
 [safety]
 checker = "auto"
 threshold = 0.6
+every_n = 8

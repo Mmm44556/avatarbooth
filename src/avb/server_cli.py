@@ -66,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         cfg.gen.passthrough_delay_ms = args.delay_ms
     if cfg.server.trt:
         cfg.gen.acceleration = "tensorrt"
+    from avb.core.threads import limit_cpu_threads
+
+    limit_cpu_threads(2)
     return serve(cfg)
 
 

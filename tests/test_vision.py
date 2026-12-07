@@ -88,6 +88,15 @@ def test_vision_tracks_with_hysteresis_and_mask() -> None:
     assert pose.closed
 
 
+def test_vision_without_segmenter_uses_full_mask() -> None:
+    pose = FakePose([[_pose_at(0.5)]] * 3)
+    v = Vision(pose, None, enter_frames=1, parallel=False)
+    r = v.process(0, 0, _frame())
+    assert r.person_mask.shape == (H, W) and r.person_mask.min() == pytest.approx(1.0)
+    v.close()
+    assert pose.closed
+
+
 def test_interaction_zone_filters_people_and_mask() -> None:
     pose = FakePose([[_pose_at(0.15), _pose_at(0.6)]] * 5)
     v = Vision(pose, FakeSeg(), enter_frames=1, interaction_zone=(0.4, 0.0, 1.0, 1.0))

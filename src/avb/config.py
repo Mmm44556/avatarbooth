@@ -102,6 +102,9 @@ class GenConfig:
     v2_steps: int = 2
     # Display lag so the GPU can keep a full chunk queue (Lucy-style). 0 = block in generate().
     v2_delay_s: float = 2.0
+    # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
+    # Also auto-on when generator or server.generator is streamdiffusionv2.
+    restyle_path: bool = False
 
 
 @dataclass
@@ -286,6 +289,13 @@ def _apply(obj: Any, data: dict[str, Any], prefix: str = "") -> None:
             _apply(current, value, prefix=f"{where}.")
         else:
             setattr(obj, key, _coerce(value, hints[key], where))
+
+
+def restyle_path_enabled(cfg: AppConfig) -> bool:
+    """True for StreamDiffusionV2 (local or remote server in the same config)."""
+    if cfg.gen.restyle_path:
+        return True
+    return cfg.generator == "streamdiffusionv2" or cfg.server.generator == "streamdiffusionv2"
 
 
 def load_config(

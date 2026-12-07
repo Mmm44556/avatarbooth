@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-35.b V2 restyle path：少跑視覺與限制執行緒  [~]
+- 做了什麼：`restyle_path_enabled`（V2 本機或 `[server] generator = streamdiffusionv2`）。Booth 不載分割模型、不畫 pose map、DIS 關閉；推論長邊上限 640。`limit_cpu_threads(2)` 在 `avb` / `avb-server` 啟動時執行。nvidia 範本改 384×672、相機 720p、`safety.every_n = 8`。
+- 量測數字：Mac 單元測試（pose-only 全 1 遮罩、DIS off identity、OMP env）。Windows CPU/RAM 待實機。
+- 問題與處理：B 的 CPU 來自 MediaPipe+光流；A 的 RAM 是 WDDM 鏡顯存，要降 RAM 仍須改 `gen` 解析度（本機 `config.toml` 不進 git）。
+- 下一輪注意事項：Windows `git pull` 後重開 A 與 B。若 `config.toml` 仍是 512×896，A RAM 不會降，請改 384×672。
+
 ## 2026-12-07  T-35.b V2 延遲緩衝 underrun 會定住角色  [~]
 - 做了什麼：`delay_s>0` 時一旦開始播出，佇列低於 hold 仍繼續 pop。GPU 慢於 16 fps 時不再卡在第一張 restyle。
 - 量測數字：Mac fake pipeline（單 chunk 亮度遞增，hold 以下仍會換幀）。

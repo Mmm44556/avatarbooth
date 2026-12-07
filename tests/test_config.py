@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from avb.config import AppConfig, ConfigError, load_config
+from avb.config import AppConfig, ConfigError, load_config, restyle_path_enabled
 
 
 def test_defaults() -> None:
@@ -50,6 +50,16 @@ def test_invalid_config(tmp_path: Path, text: str, match: str) -> None:
     p.write_text(text)
     with pytest.raises(ConfigError, match=match):
         load_config(p)
+
+
+def test_restyle_path_follows_v2_server() -> None:
+    cfg = load_config()
+    assert restyle_path_enabled(cfg) is False
+    cfg.server.generator = "streamdiffusionv2"
+    assert restyle_path_enabled(cfg) is True
+    cfg.server.generator = "passthrough"
+    cfg.gen.restyle_path = True
+    assert restyle_path_enabled(cfg) is True
 
 
 def test_missing_file(tmp_path: Path) -> None:

@@ -83,9 +83,11 @@ class TemporalStabilizer:
         motion_px: float = 1.5,
         err_levels: float = 12.0,
         flow_scale: float = 0.5,
+        enabled: bool = True,
     ) -> None:
         if not 0.0 < alpha_static <= 1.0:
             raise ValueError("alpha_static must be in (0, 1]")
+        self.enabled = enabled
         self.alpha_static = alpha_static
         self.motion_px = motion_px  # flow magnitude at which a = 1
         self.err_levels = err_levels  # camera warp error (gray levels) at which a = 1
@@ -105,6 +107,8 @@ class TemporalStabilizer:
         (same size). Returns the stabilized frame."""
         if gen.shape != cam.shape:
             raise ValueError(f"gen {gen.shape} and cam {cam.shape} must match")
+        if not self.enabled:
+            return gen
         prev_out, prev_cam = self._prev_out, self._prev_cam
         if prev_out is None or prev_cam is None or prev_out.shape != gen.shape:
             out = gen.copy()

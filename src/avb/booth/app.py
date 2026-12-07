@@ -40,6 +40,7 @@ from avb.booth.temporal import TemporalStabilizer
 from avb.booth.theme import Theme, ThemeLibrary
 from avb.booth.ui import UIOverlay, UIView
 from avb.booth.upscale import Upscaler
+from avb.config import restyle_path_enabled
 from avb.core.types import GenRequest, GenResult, VisionResult
 from avb.gen.base import GenerationError, Generator
 
@@ -216,17 +217,18 @@ class BoothApp:
         self.clock = clock
         cw, ch = cfg.content_size()
         c = cfg.conditioning
+        self.restyle_path = restyle_path_enabled(cfg)
         self.conditioner = Conditioner(
             cfg.gen.width,
             cfg.gen.height,
-            controls=("pose",),
+            controls=() if self.restyle_path else ("pose",),
             margin=c.margin,
             crop_omega=c.crop_omega,
             canny_low=c.canny_low,
             canny_high=c.canny_high,
             landmark_alpha=c.landmark_alpha,
         )
-        self.stabilizer = TemporalStabilizer()
+        self.stabilizer = TemporalStabilizer(enabled=not self.restyle_path)
         self.compositor = Compositor(cw, ch, mirror=cfg.mirror, upscale=Upscaler())
         self.state = BoothStateMachine.from_config(cfg.state)
         self.worker = None if self.sync else GenWorker(generator)
@@ -274,8 +276,11 @@ class BoothApp:
         self.gen.load_theme(params)
         self.compositor.set_theme(theme)
         self._char_init = None
-        controls = tuple(k for k in theme.controls if k != "depth" or self.conditioner.depth)
-        self.conditioner.controls = controls
+        if self.restyle_path:
+            self.conditioner.controls = ()
+        else:
+            controls = tuple(k for k in theme.controls if k != "depth" or self.conditioner.depth)
+            self.conditioner.controls = controls
         self.stabilizer.reset()
         if self.theme is not None:
             self.theme_switches += 1
@@ -685,13 +690,28 @@ class BoothApp:
         from avb.gen.factory import create_generator
 
         themes = ThemeLibrary(cfg.themes_dir)
+        restyle = restyle_path_enabled(cfg)
+        if restyle:
+            print(
+                "avb: restyle path (no segmentation, no ControlNet maps, no DIS)",
+                flush=True,
+            )
         # before anything opens a camera or loads a generator: fail closed without classifier
         safety = create_gate(cfg.safety, cfg.generator, cfg.models_dir, cfg.sync)
         if source is None:
             source = open_source(
                 cfg.source, realtime=not cfg.sync, camera=cfg.camera, fps=cfg.display.fps
             )
-        vision = Vision.from_config(cfg.vision, cfg.models_dir, cfg.gestures)
+        side = cfg.vision.infer_max_side
+        if restyle and (side == 0 or side > 640):
+            side = 640
+        vision = Vision.from_config(
+            cfg.vision,
+            cfg.models_dir,
+            cfg.gestures,
+            segment=not restyle,
+            infer_max_side=side,
+        )
         generator = create_generator(cfg.generator, cfg.gen, cfg.models_dir)
         generator.warmup()
         output = open_output(cfg.output, cfg.display, cfg.headless)

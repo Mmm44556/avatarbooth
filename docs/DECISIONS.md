@@ -284,6 +284,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - **不包相似度過濾**：跳幀會弄亂 KV cache。
 - **不進 `uv.lock`**：與 SD1.5 StreamDiffusion 的 numpy / diffusers 版本衝突。生成程序獨立安裝（`docs/CUDA_SETUP.md`）。
 - **Pose ControlNet 不送進 V2**：模型是影片 v2v，只吃鏡頭畫面和 prompt。主題切換 = `prepare(prompt)`。
+- **Restyle path（booth）**：`generator` 或 `server.generator` 為 `streamdiffusionv2`（或 `gen.restyle_path = true`）時，booth 不跑分割、不畫 ControlNet、不跑 DIS 時間穩定；進場只靠 pose。A/B 啟動時把 OMP/OpenCV/torch 執行緒上限設成 2。
 - **`theme.strength` → V2 `noise_scale`**（約 0.05–0.95）。
 - 主線產品預設仍是 `passthrough` / `streamdiffusion`。要跑 V2 必須明確選 generator。
 

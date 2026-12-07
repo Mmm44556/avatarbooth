@@ -189,7 +189,7 @@ class Vision:
     def __init__(
         self,
         pose: PoseDetector,
-        segmenter: PersonSegmenter,
+        segmenter: PersonSegmenter | None,
         face: FaceDetector | None = None,
         *,
         enter_frames: int = 5,
@@ -206,24 +206,40 @@ class Vision:
         self.tracker = PersonTracker(enter_frames=enter_frames, exit_frames=exit_frames)
         self.smoother = MaskSmoother(alpha=mask_ema)
         self.infer_max_side = infer_max_side  # 0 = run the models at full resolution
-        self._pool = ThreadPoolExecutor(1, thread_name_prefix="avb-seg") if parallel else None
+        self._pool = (
+            ThreadPoolExecutor(1, thread_name_prefix="avb-seg")
+            if parallel and segmenter is not None
+            else None
+        )
         self._zone_mask: np.ndarray | None = None
 
     @classmethod
     def from_config(
-        cls, vision_cfg: Any, models_dir: str | Path = "models", gesture_cfg: Any = None
+        cls,
+        vision_cfg: Any,
+        models_dir: str | Path = "models",
+        gesture_cfg: Any = None,
+        *,
+        segment: bool = True,
+        infer_max_side: int | None = None,
     ) -> Vision:
         """Build with MediaPipe models from :class:`avb.config.VisionConfig` (and, if given,
-        a :class:`avb.config.GestureConfig` to enable gesture detection)."""
+        a :class:`avb.config.GestureConfig` to enable gesture detection).
+
+        ``segment=False`` skips the selfie model (V2 restyle path: presence from pose only).
+        """
         pose = MediaPipePose(
             resolve_model(vision_cfg.pose_model, models_dir), num_poses=vision_cfg.num_poses
         )
-        seg = MediaPipeSegmenter(resolve_model(vision_cfg.seg_model, models_dir))
+        seg = (
+            MediaPipeSegmenter(resolve_model(vision_cfg.seg_model, models_dir)) if segment else None
+        )
         face = (
             MediaPipeFace(resolve_model(vision_cfg.face_model, models_dir), vision_cfg.num_poses)
             if vision_cfg.face_landmarks
             else None
         )
+        side = vision_cfg.infer_max_side if infer_max_side is None else infer_max_side
         return cls(
             pose,
             seg,
@@ -233,7 +249,7 @@ class Vision:
             interaction_zone=tuple(vision_cfg.interaction_zone),
             mask_ema=vision_cfg.mask_ema,
             gestures=GestureDetector.from_config(gesture_cfg) if gesture_cfg else None,
-            infer_max_side=vision_cfg.infer_max_side,
+            infer_max_side=side,
         )
 
     def _small(self, rgb: np.ndarray) -> np.ndarray:
@@ -292,14 +308,18 @@ class Vision:
             )
         _assign_faces(persons, faces)
 
-        prob, classes = (
-            seg.result() if seg is not None else self.segmenter.segment(small, timestamp_ms)
-        )
-        mask = self.smoother(prob)  # cleaned and smoothed at the inference size
-        if mask.shape != (h, w):
-            mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
-            if classes is not None:
-                classes = cv2.resize(classes, (w, h), interpolation=cv2.INTER_NEAREST)
+        if self.segmenter is None:
+            mask = np.ones((h, w), np.float32)
+            classes = None
+        else:
+            prob, classes = (
+                seg.result() if seg is not None else self.segmenter.segment(small, timestamp_ms)
+            )
+            mask = self.smoother(prob)  # cleaned and smoothed at the inference size
+            if mask.shape != (h, w):
+                mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
+                if classes is not None:
+                    classes = cv2.resize(classes, (w, h), interpolation=cv2.INTER_NEAREST)
         zone = self._zone(h, w)
         if zone is not None:
             mask = mask * zone

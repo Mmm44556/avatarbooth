@@ -108,6 +108,14 @@ def test_static_scene_is_averaged_and_motion_takes_fresh_frame() -> None:
     assert stab.last_alpha[:, :20].min() > 0.9  # revealed region: fresh generation
 
 
+def test_disabled_stabilizer_returns_generation() -> None:
+    stab = TemporalStabilizer(enabled=False)
+    cam = np.full((16, 16, 3), 10, np.uint8)
+    gen = np.full((16, 16, 3), 200, np.uint8)
+    assert np.array_equal(stab(gen, cam), gen)
+    assert np.array_equal(stab(gen, cam), gen)
+
+
 def test_first_frame_reset_and_shape_checks() -> None:
     stab = TemporalStabilizer()
     a = np.full((64, 64, 3), 100, np.uint8)
