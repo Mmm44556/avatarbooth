@@ -122,8 +122,7 @@ v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
 v2_mode = "single"
 v2_use_taehv = true
 v2_steps = 2
-v2_delay_s = 0.5          # jitter buffer before the LED; 0 = sync (generate blocks)
-v2_fps = 16               # model fps; camera subsampled to it
+v2_fps = 16               # model fps
 v2_stall_s = 3.0          # fed but no output this long -> error + stream reset
 restyle_path = true       # skip seg / ControlNet maps / DIS (auto-on if [server] is V2)
 ```

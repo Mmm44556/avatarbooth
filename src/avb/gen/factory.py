@@ -85,7 +85,6 @@ def _create_backend(spec: str, gen_cfg: Any = None, models_dir: str = "models") 
                 mode=gen_cfg.v2_mode,
                 steps=gen_cfg.v2_steps,
                 use_taehv=gen_cfg.v2_use_taehv,
-                delay_s=float(gen_cfg.v2_delay_s),
                 fps=int(gen_cfg.v2_fps),
                 stall_s=float(gen_cfg.v2_stall_s),
             )

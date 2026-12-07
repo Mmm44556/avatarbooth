@@ -27,8 +27,7 @@ acceleration = "xformers"    # stay on xformers until TRT import stubs land; do 
 # v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
 # v2_use_taehv = true
 # v2_steps = 2
-# v2_delay_s = 0.5         # jitter buffer before the LED; lower = more live, more stutter
-# v2_fps = 16              # model fps; camera frames are subsampled to it
+# v2_fps = 16              # model fps
 # v2_stall_s = 3.0         # no output this long although fed -> error + stream reset
 
 [display]

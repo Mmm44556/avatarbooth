@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-35.b 移除 V2 延遲播放  [~]
+- 做了什麼：拿掉 `gen.v2_delay_s` 與背景 GPU 執行緒、hold 緩衝、播放節奏、PTS 降頻、取最新幀等延遲相關邏輯。V2 回到在 `generate()` 內同步跑 chunk，解碼幀立即顯示；新 chunk 解碼後丟掉上一個 chunk 未播完的幀。保留卡死偵測（`v2_stall_s`）、health 統計、warm-up 幀不播。設定檔仍有 `v2_delay_s` 時啟動會明確提示刪除。
+- 量測數字：Mac fake pipeline 測試通過；CUDA 待測。
+- 問題與處理：殘影仍在，延遲不是原因。下一步看 V2 本身（noise_scale／strength、KV cache）或 booth 合成。
+- 下一輪注意事項：同步模式下一次 generate 要等一個 chunk，`[gen] timeout_ms` 要大於 chunk 時間（建議 3000～8000），否則 booth 會判定伺服器逾時。
+
 ## 2026-12-07  T-35.b booth 吃滿 CPU：安全分類器執行緒  [~]
 - 做了什麼：`OnnxNsfwChecker` 的 ORT session 限 2 條 intra-op、1 條 inter-op、關閉 spinning（ORT 不看 OMP_NUM_THREADS，預設用全部核心且推論間空轉）。啟動時印出實際 provider（CUDA EP 載不到時會靜默退回 CPU）。
 - 量測數字：Mac passthrough 1920×1080 booth 本身（不含真 vision）約 13 ms/幀，非吃滿 CPU 的主因。Windows 實測待做。

@@ -100,10 +100,7 @@ class GenConfig:
     v2_mode: str = "single"  # "single" | "single-wo"
     v2_use_taehv: bool = True
     v2_steps: int = 2
-    # Jitter buffer between the GPU thread and the LED. Keep it short: live feel is low lag.
-    # 0 = block in generate().
-    v2_delay_s: float = 0.5
-    v2_fps: int = 16  # model frame rate; the camera is subsampled to it (PTS)
+    v2_fps: int = 16  # model frame rate (passed to the V2 pipeline)
     v2_stall_s: float = 3.0  # chunks fed but no output this long -> error + stream reset
     # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
     # Also auto-on when generator or server.generator is streamdiffusionv2.
@@ -207,8 +204,6 @@ class AppConfig:
             raise ConfigError(f"gen.v2_mode must be single|single-wo, got {self.gen.v2_mode!r}")
         if self.gen.v2_steps < 1 or self.gen.v2_steps > 4:
             raise ConfigError("gen.v2_steps must be in 1..4")
-        if not 0.0 <= self.gen.v2_delay_s <= 8.0:
-            raise ConfigError("gen.v2_delay_s must be in 0..8")
         if not 1 <= self.gen.v2_fps <= 60:
             raise ConfigError("gen.v2_fps must be in 1..60")
         if not 0.1 <= self.gen.v2_stall_s <= 60.0:
@@ -282,12 +277,19 @@ def _coerce(value: Any, tp: Any, where: str) -> Any:
     raise ConfigError(f"{where}: unsupported type {tp}")  # pragma: no cover
 
 
+_REMOVED_KEYS = {
+    "gen.v2_delay_s": "V2 no longer delays playback; delete the line from config.toml",
+}
+
+
 def _apply(obj: Any, data: dict[str, Any], prefix: str = "") -> None:
     hints = typing.get_type_hints(type(obj))
     fields = {f.name for f in dataclasses.fields(obj)}
     for key, value in data.items():
         where = f"{prefix}{key}"
         if key not in fields:
+            if where in _REMOVED_KEYS:
+                raise ConfigError(f"{where} was removed: {_REMOVED_KEYS[where]}")
             raise ConfigError(f"unknown config key: {where}")
         current = getattr(obj, key)
         if dataclasses.is_dataclass(current):
