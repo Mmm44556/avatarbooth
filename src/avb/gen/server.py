@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from multiprocessing import shared_memory
 from typing import Any
 
@@ -31,6 +32,9 @@ class GenServer:
         self._stop = threading.Event()
         self._shm: dict[str, shared_memory.SharedMemory] = {}
         self._started = time.monotonic()
+        # sent with every reply: clients re-send their theme only when this changes (a
+        # restarted server), not after every timeout (T-88)
+        self.boot_id = uuid.uuid4().hex[:12]
         self.requests = 0
         self.errors = 0
 
@@ -57,6 +61,7 @@ class GenServer:
                     continue
                 frames = self._sock.recv_multipart(copy=False)
                 header, payload = self._handle([f.buffer for f in frames])
+                header["boot_id"] = self.boot_id
                 self._sock.send_multipart([P.dumps(header), *payload], copy=False)
         finally:
             self.close()

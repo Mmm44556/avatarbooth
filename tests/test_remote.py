@@ -150,6 +150,49 @@ def test_reset_and_pending_are_forwarded() -> None:
         t.join(2)
 
 
+def test_timeout_without_restart_does_not_resend_theme() -> None:
+    """T-88: a slow reply is not a restart: the theme (a V2 stream rebuild) is not re-sent;
+    a restarted server (new boot_id) gets it back at once."""
+
+    class Slow(PassthroughGenerator):
+        themes = 0
+        slow_next = False
+
+        def load_theme(self, theme: ThemeParams) -> None:
+            self.themes += 1
+            super().load_theme(theme)
+
+        def generate(self, req: GenRequest) -> GenResult:
+            if self.slow_next:
+                self.slow_next = False
+                time.sleep(0.3)
+            return super().generate(req)
+
+    gen = Slow()
+    srv = GenServer(gen, "tcp://127.0.0.1:*")
+    endpoint = srv.start()
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_ms": 20}, daemon=True)
+    t.start()
+    client = RemoteGenerator(endpoint, timeout_ms=100)
+    try:
+        client.load_theme(ThemeParams(theme_id="night"))
+        client.generate(_req(0, _img()))
+        gen.slow_next = True
+        with pytest.raises(GenerationError, match="unavailable"):
+            client.generate(_req(1, _img()))
+        time.sleep(0.35)  # the server finishes the slow request and keeps running
+        client.generate(_req(2, _img()))
+        assert gen.themes == 1 and client.theme_resends == 0
+
+        srv.boot_id = "restarted"  # what a new server process would answer with
+        client.generate(_req(3, _img()))
+        assert gen.themes == 2 and client.theme_resends == 1
+    finally:
+        client.close()
+        srv.stop()
+        t.join(2)
+
+
 def test_theme_hot_switch_and_controls(server) -> None:
     endpoint, gen = server
     client = RemoteGenerator(endpoint)

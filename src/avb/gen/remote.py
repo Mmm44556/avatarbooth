@@ -3,8 +3,10 @@
 Lazy-Pirate REQ client: each request waits at most ``timeout_ms``; on timeout the socket
 is discarded (a REQ socket cannot be reused after a lost reply) and a fresh one is
 connected on the next call, which is how the client reconnects after a server restart.
-After any failure the current theme is re-sent before the next frame, because a
-restarted server has lost it.
+Every reply carries the server's ``boot_id``: the theme is re-sent only when it changes
+(a restarted server lost it), not after a timeout of a server that kept running, which
+would rebuild a video generator's whole stream (T-88). Servers without ``boot_id``:
+re-sent after any failure.
 
 Transports: ``raw`` and ``jpeg`` send pixels in the message; ``shm`` (same machine only)
 puts request and reply pixels in shared memory owned by this client.
@@ -44,6 +46,8 @@ class RemoteGenerator:
         self._sock: zmq.Socket | None = None
         self._theme: ThemeParams | None = None
         self._theme_dirty = False
+        self._boot_id: str | None = None  # of the server that answered last
+        self.theme_resends = 0
         self._req_shm: shared_memory.SharedMemory | None = None
         self._rep_shm: shared_memory.SharedMemory | None = None
         self.last_error: str | None = None
@@ -86,6 +90,12 @@ class RemoteGenerator:
             self._fail(str(e))
             raise GenerationError(f"generation server unavailable: {e}") from e
         reply = P.loads(frames[0].bytes)
+        bid = reply.get("boot_id")
+        restarted = bid is not None and self._boot_id is not None and bid != self._boot_id
+        if bid is not None:
+            self._boot_id = bid
+        if restarted and self._theme is not None and header.get("type") != "theme":
+            self._resend_theme_locked()
         if not reply.get("ok"):
             # the server answered, so the connection is fine; the request failed
             self.last_error = reply.get("error", "unknown server error")
@@ -93,11 +103,21 @@ class RemoteGenerator:
         self.last_error = None
         return reply, frames[1:]
 
+    def _resend_theme_locked(self) -> None:
+        assert self._theme is not None
+        self.theme_resends += 1
+        try:
+            self._call_locked({"type": "theme", "params": P.theme_to_dict(self._theme)}, None)
+            self._theme_dirty = False
+        except GenerationError:
+            self._theme_dirty = True
+
     def _fail(self, msg: str) -> None:
         self._reset()
         self.last_error = msg
         self.failures += 1
-        self._theme_dirty = self._theme is not None
+        if self._boot_id is None:  # server without boot_id: cannot tell a restart apart
+            self._theme_dirty = self._theme is not None
 
     def _ensure_shm(self, nbytes: int) -> None:
         for attr in ("_req_shm", "_rep_shm"):

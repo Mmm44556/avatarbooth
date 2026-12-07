@@ -448,3 +448,37 @@ def test_gen_worker_clear_forgets_the_last_result() -> None:
         assert w.latest() is None
     finally:
         w.close()
+
+
+@pytest.mark.parametrize(("spec", "warmups"), [("passthrough", 1), ("remote://x:5555", 0)])
+def test_booth_warms_up_only_local_generators(
+    monkeypatch, synthetic_dir: Path, spec: str, warmups: int
+) -> None:
+    """T-88: avb-server warms up before binding; the booth does not warm it up again."""
+
+    class Counting(PassthroughGenerator):
+        warmups = 0
+
+        def warmup(self) -> None:
+            Counting.warmups += 1
+
+    monkeypatch.setattr("avb.gen.factory.create_generator", lambda *_a, **_k: Counting())
+    monkeypatch.setattr("avb.core.vision.Vision.from_config", lambda *_a, **_k: object())
+    cfg = load_config(
+        None,
+        {
+            "headless": True,
+            "sync": True,
+            "output": "null",
+            "generator": spec,
+            "safety.checker": "none",
+            "themes_dir": str(ROOT / "themes"),
+            **SMALL,
+        },
+    )
+    fx = msf.load_fixture("enter_exit", synthetic_dir)
+    app = BoothApp.from_config(cfg, source=VideoSource(fx.video, realtime=False))
+    try:
+        assert Counting.warmups == warmups
+    finally:
+        app.close()

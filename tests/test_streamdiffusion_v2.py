@@ -167,6 +167,17 @@ def test_theme_swap_resets_buffer_and_sets_noise() -> None:
         g.close()
 
 
+def test_same_theme_again_keeps_the_stream() -> None:
+    theme = ThemeParams(prompt="navy jersey")
+    g, pipe = _gen(theme=theme)
+    try:
+        g.load_theme(ThemeParams(prompt="navy jersey"))
+        time.sleep(0.05)
+        assert pipe.prompts == ["navy jersey"]
+    finally:
+        g.close()
+
+
 def test_health_and_close() -> None:
     g, pipe = _gen()
     g.warmup()

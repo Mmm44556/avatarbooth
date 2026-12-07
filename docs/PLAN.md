@@ -226,7 +226,7 @@
 - 做什麼：V2 OOM 時報 `GenerationOOM`，暫停 `v2_oom_retry_s` 後才重試，不每 3 秒無限 reset；supervisor 的啟動上限可設定（`server.startup_s`，預設涵蓋載入＋暖機）；V2 暖機跑滿 3 個 chunk，逾時沒有輸出就報錯。
 - 驗收：假 pipeline OOM 後 `generate()` 丟 `GenerationOOM`、health 帶訊息、期間不重新 prepare；暖機沒有輸出時丟 `GenerationError`。
 
-### [ ] T-88 remote 重連不重建 V2 串流；booth 不重複暖機遠端生成器（H9、C8）
+### [x] T-88 remote 重連不重建 V2 串流；booth 不重複暖機遠端生成器（H9、C8）
 - deps：T-21, T-35
 - 做什麼：伺服器每個回覆帶 `boot_id`；客戶端只在 `boot_id` 改變時重送主題。V2 收到相同主題時不重建。booth 對 `remote://` 不再呼叫 `warmup()`。
 - 驗收：一次逾時後伺服器沒重啟，主題不重送；伺服器重啟後主題會重送；`remote://` booth 啟動時伺服器只收到一次暖機（伺服器自己的）。

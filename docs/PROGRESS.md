@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-88 remote 重連不重建 V2 串流；booth 不重複暖機遠端生成器  [x]
+- 做了什麼：`GenServer` 每個回覆帶 `boot_id`（啟動時產生）。`RemoteGenerator` 只在 `boot_id` 改變時（伺服器真的重啟）立刻重送主題；一次逾時但伺服器仍在跑時不再重送。舊伺服器沒有 `boot_id` 時維持原本「失敗後重送」。V2 收到與目前相同的主題時不重建串流。booth 對 `remote://` 不再呼叫 `warmup()`（伺服器在 bind 前已暖機，第二次只會讓 V2 多 reset 一次）。來源：總報告 H9、C8。
+- 量測數字：Mac 單元測試通過（in-process 伺服器模擬慢回覆與重啟）。
+- 問題與處理：重送主題放在偵測到新 `boot_id` 的同一次呼叫裡，重啟後第一個回覆之後主題就已恢復（既有的重連測試要求 health 立刻是原主題）。
+- 下一輪注意事項：`[CUDA]` 現場觀察 V2 server log：短暫逾時後不應再出現多一次 prepare。
+
 ## 2026-12-07  T-87 V2 OOM 明確報錯、啟動與暖機時間一致  [x]
 - 做了什麼：V2 在 prepare 或 chunk 遇到 OOM 時：清空 CUDA cache、`generate()` 丟 `GenerationOOM`（booth 進 MAINTENANCE）、health 帶訊息與 `oom_retry_in_s`，暫停 `gen.v2_oom_retry_s`（預設 30 s）後才重新 prepare；prepare 成功就清除錯誤，booth 自動回到 IDLE。換主題或 `reset_stream` 會立即重試。原本是每 `v2_stall_s`（3 s）stall reset 一次，無限循環。暖機改成跑滿 3 個 chunk（涵蓋首 chunk 與之後的形狀），逾時沒有任何輸出就丟 `GenerationError`，伺服器不會在暖機失敗時照樣印 READY。`server.startup_s`（預設 900 s）傳給 supervisor，涵蓋 V2 載入 600 s＋暖機 120 s。來源：總報告 H6、H7、M11 前半。
 - 量測數字：Mac 單元測試通過（假 pipeline 模擬 OOM 與永遠不出圖）。

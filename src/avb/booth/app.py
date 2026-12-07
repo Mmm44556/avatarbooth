@@ -814,7 +814,10 @@ class BoothApp:
             infer_max_side=side,
         )
         generator = create_generator(cfg.generator, cfg.gen, cfg.models_dir)
-        generator.warmup()
+        if not cfg.generator.startswith("remote://"):
+            # avb-server warms up before it binds; a second warm-up would only reset a
+            # video generator's stream once more (T-88)
+            generator.warmup()
         output = open_output(cfg.output, cfg.display, cfg.headless)
         photos = (
             PhotoStore(cfg.photo.directory, cfg.photo.retention_hours)

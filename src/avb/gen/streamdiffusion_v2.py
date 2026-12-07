@@ -228,6 +228,9 @@ class StreamDiffusionV2Generator:
         self._last_out_t = time.monotonic()
 
     def load_theme(self, theme: ThemeParams) -> None:
+        with self._lock:
+            if theme == self.theme and self._oom_msg is None:
+                return  # same theme (e.g. a client re-sending it): keep the stream (T-88)
         self.theme = theme
         with self._lock:
             self._pending_theme = theme
