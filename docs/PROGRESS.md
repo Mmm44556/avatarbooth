@@ -12,6 +12,30 @@
 
 ---
 
+## 2026-12-07  M9 總結（V2 整合修正，T-85..T-102）
+- 來源：`shared/analysis/總報告.md`（6 個角度的靜態分析整合）。分支 `fix`。
+- 完成 `[x]`：T-85（chunk 例外不錯幀）、T-86（新訪客不見上一位、換主題不閃真人）、T-87（OOM 報錯並暫停重試、暖機 3 chunk、`server.startup_s`）、T-88（`boot_id`，重連不重建串流、booth 不重複暖機）、T-89（同一張生成結果只後製一次）、T-90（背景快取不銳化、人像只放大 bbox）、T-91（不產生多類別圖、無人時暫停分割）、T-96（資源釋放、SD1.5 熱更新互斥）、T-97（`cpu_threads`）、T-100（`cond_miss`）、T-101（空場景背景）。
+- 待 CUDA／人工確認 `[~]`：T-92（GPU 前處理、16 倍數）、T-93（sink refresh A/B）、T-94（`v2_pace` A/B）、T-95（相機延遲碼錶）、T-98（新 prompt 目視）、T-99（`make bench-v2` 基準）。
+- BLOCKED `[!]`：T-102，見下一筆。
+- **待人工決定**（總報告第六節，這輪沒有定案、預設行為不變）：
+  1. V2 延遲目標：D-29 的 ≤ 150 ms 在 V2 做不到（推算 0.45–0.8 s），要為 V2 另訂目標、改走 SD1.5 做即時互動，或試更小 chunk／`single-wo`／降解析度。
+  2. 遮罩策略：停用相機端分割（省 CPU）或保留並與生成遮罩取交集（邊緣更穩）。
+  3. `gen.v2_pace` 預設值（流暢 vs 多約 100–140 ms）。
+  4. 品牌安全：V2 沒有負面提示詞，接受「用詞＋禁用詞＋人工審核」或提高安全抽檢頻率（D-23）。
+  5. 主題外觀：維持 `person_on_camera` 或部分主題改 `full_frame`。
+  6. D-29 的 ≥ 20 fps 目標：CUDA_SETUP 原本引用的論文 fps 是 4×4090，需用 `make bench-v2` 實測後重估。
+- **這輪沒做、留待之後**：遮罩留在推論尺寸（需改 SPEC 3 契約）；`person_on_camera` 背景改用原解析度相機幀；sink 變化判斷只看非人像區域（V2 伺服器拿不到遮罩）；V2 專用品質評估流程與 SSIM／drift／光暈指標（品質 R-02、R-03，CLIP 需先核准權重授權）；encode／denoise／decode 分段計時；Mac 連遠端 GPU 時的傳輸改造（串流 R16，低優先）。
+- 環境筆記：這台 Mac 的 Desktop 會即時把 `.venv` 的 `.pth` 檔標成隱藏，`uv run` 後子程序測試 import 不到 `avb`；本輪以 `.venv/bin` 直接執行並設 `PYTHONPATH=src` 跑 `make check` 的四個步驟。`test_passthrough_pipeline_reaches_30fps` 等時間敏感測試在機器負載高（load ≈ 4）時偶發失敗，原本的程式碼也一樣。
+
+## 2026-12-07  T-102 需要上游原始碼或 GPU 才能做的項目  [!]
+- BLOCKED：
+  - M7 strength／時間步對應與 `start_idx`：research-advisor 依上游 master 指出 `start_idx=0` 關掉了運動感知雜訊控制、時間步停在預設 700 而主題 strength 0.7 對應的 noise 不一致；inference-engineer 指出 noise_scale 在 `prepare()` 前設定可能被覆蓋。都取決於**已安裝版本**的 `prepare`／`encode_chunk` 原始碼，這台 Mac 沒有上游套件。
+  - M10 OOM 降級階梯（steps → 1、`single` → `single-wo`、降解析度）：需要重建管線，參數要在 GPU 上量顯存餘裕。T-87 已先做到 OOM 明確報錯與暫停重試。
+  - H8 V2 環境可重現（鎖版本的安裝腳本、Ada／Blackwell 的 torch、flash-attn、numpy 1.24 與專案 ≥ 1.26 的衝突）：版本必須在 NVIDIA 主機上實際裝起來確認。
+  - M14 CLIP 等品質指標：新增權重前要先確認授權可商用並記入 DECISIONS（LOOP 規則）。
+- 試過什麼：靜態閱讀本專案的呼叫點與 6 份分析；上游行為只能推測。
+- 需要什麼：NVIDIA 主機上的 V2 環境（讀已安裝的 `streamdiffusionv2` 原始碼、跑 `make bench-v2`）；CLIP 權重的授權決定。
+
 ## 2026-12-07  T-101 空場景背景只在確定沒人時更新  [x]
 - 做了什麼：`VisionResult.detections`：這一幀整張畫面偵測到的姿態數，包括互動區外與尚未確認（進場遲滯 5 幀內）的人（SPEC 3 已補）。空場景背景只在「沒有已確認的人、也沒有任何偵測」連續 `cutout.plate_empty_frames` 幀之後才拍與更新，原本只要沒有已確認的人就拍，剛入鏡、尚未確認或站在互動區外的人可能被拍進背景，之後一直以半透明殘影出現。來源：總報告 M15、品質 F-11。
 - 量測數字：Mac 單元測試通過。
