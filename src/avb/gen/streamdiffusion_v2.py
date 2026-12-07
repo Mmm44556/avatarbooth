@@ -343,6 +343,12 @@ class StreamDiffusionV2Generator:
         except Exception as e:  # keep serving; the stall watch escalates if it persists
             self._error = f"{type(e).__name__}: {e}"
             self.stats["chunk_errors"] += 1
+            with self._lock:
+                # this chunk produced nothing and never will: drop its ids, or every later
+                # decode would be matched to an older camera frame (mask / background off).
+                # (a None decode keeps its ids: that is pipeline lag, the frames come later)
+                if epoch == self._epoch and self._pending_ids:
+                    self._pending_ids.pop()
             return
         dt = time.perf_counter() - t0
         self._error = None

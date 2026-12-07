@@ -207,6 +207,100 @@
 - 做什麼：原 SPEC 4.9 / D-33 已撤回。現場只走鏡頭 restyle；`appearance = "character"` 載入失敗；示範主題 `controls = []`；刪除 `character.png`。
 - 驗收：設 `appearance = "character"` 時 ThemeError 指出已移除；示範主題無 ControlNet；headless 生成起點是鏡頭畫面；`make check` 通過。
 
+## M9 V2 整合修正（來源：shared/analysis/總報告.md，2026-12-07 靜態分析）
+
+> 6 個角度的靜態分析整合後的修正項。總報告的編號（H*/M*/C*/D*）寫在每個任務後面。效能與畫質效果都尚未實測，`[CUDA]` 子項待 NVIDIA 主機。第六節「需要人工決策」的事項不在這裡定案，預設行為維持不變。
+
+### [x] T-85 V2 chunk 例外時幀 id 不錯位（H1）
+- deps：T-35
+- 做什麼：`_decode` 丟例外時取出這個 chunk 的幀 id；`video is None`（管線延遲）分支維持不取出。
+- 驗收：假 pipeline 在第 2 個 chunk 丟例外後，之後每張輸出的 `frame_id` 都是它真正來源的相機幀。
+
+### [ ] T-86 換人／換主題不殘留上一位的畫面（H2、H3、D4）
+- deps：T-35, T-52
+- 做什麼：`GenResult.pending`（還沒有生成結果）；V2 沒有解碼結果時回傳 `pending=True`，不回傳相機畫面；booth 收到 pending 時沿用上一張輸出。換主題保留最後一張。新增可選的 `reset_stream()`（V2 與 remote 實作，伺服器協定 `reset`）；booth 進入 IDLE 時重設生成串流並清掉 GenWorker 的最後結果。
+- 驗收：第二位訪客進場後第一張輸出不是第一位訪客的生成畫面；換主題期間不輸出相機畫面；Passthrough／SD1.5 路徑行為不變。
+
+### [ ] T-87 V2 OOM 明確報錯、啟動與暖機時間一致（H6、H7、M11）
+- deps：T-35, T-81
+- 做什麼：V2 OOM 時報 `GenerationOOM`，暫停 `v2_oom_retry_s` 後才重試，不每 3 秒無限 reset；supervisor 的啟動上限可設定（`server.startup_s`，預設涵蓋載入＋暖機）；V2 暖機跑滿 3 個 chunk，逾時沒有輸出就報錯。
+- 驗收：假 pipeline OOM 後 `generate()` 丟 `GenerationOOM`、health 帶訊息、期間不重新 prepare；暖機沒有輸出時丟 `GenerationError`。
+
+### [ ] T-88 remote 重連不重建 V2 串流；booth 不重複暖機遠端生成器（H9、C8）
+- deps：T-21, T-35
+- 做什麼：伺服器每個回覆帶 `boot_id`；客戶端只在 `boot_id` 改變時重送主題。V2 收到相同主題時不重建。booth 對 `remote://` 不再呼叫 `warmup()`。
+- 驗收：一次逾時後伺服器沒重啟，主題不重送；伺服器重啟後主題會重送；`remote://` booth 啟動時伺服器只收到一次暖機（伺服器自己的）。
+
+### [ ] T-89 booth 只對新的生成幀做後製（H4、C5）
+- deps：T-52, T-70
+- 做什麼：`_finish` 依（來源幀 id、影像取樣指紋、主題、背景）快取上一次的合成結果，同一張生成圖不再重跑安全送件、生成圖分割與合成；safety 的 hold 改以「唯一幀」計數。
+- 驗收：同一張生成結果連續兩個 tick 只分割與合成一次；新的生成結果一定重算；安全攔截仍然生效。
+
+### [ ] T-90 person_on_camera 合成省工（M4、C13）
+- deps：T-40
+- 做什麼：空場景背景的翻轉＋放大結果快取（背景沒變就重用），相機背景不做銳化；人像層只放大 bbox＋邊界。
+- 驗收：輸出與原做法在人像區域內一致（容差內）；背景同一張時不重算；既有合成測試通過。
+
+### [ ] T-91 vision 省工（M5）
+- deps：T-11, T-82
+- 做什麼：拿掉沒有讀取者的 category mask 輸出；`Vision` 可在 IDLE 時跳過分割（booth 依狀態切換）。
+- 驗收：IDLE 時不跑分割器、LIVE 時照常；`VisionResult` 對外欄位不變；既有 vision 測試通過。
+
+### [ ] T-92 V2 GPU 前處理與等待（M3、M9）
+- deps：T-35
+- 做什麼：uint8 經 pinned memory `non_blocking` 上傳後在 GPU 轉 bf16；整個 chunk 包在 `torch.inference_mode()`；GPU 執行緒改用 `Condition` 等新幀；V2 寬高必須是 16 的倍數。
+- 驗收：寬高不是 16 倍數時建構失敗並給出建議值；新幀進來時 GPU 執行緒立即被喚醒（假 pipeline 測試）；`[CUDA]` 實機每 chunk 時間不變差。
+
+### [ ] T-93 sink refresh 改良（M2、C9、D2）
+- deps：T-35
+- 做什麼：refresh 時保留剛解好的 chunk 輸出；場景變化判斷先扣掉縮圖平均亮度（自動曝光不誤觸發）；health 回報最後一次 refresh 時間。
+- 驗收：整體變亮的同一場景不觸發 refresh；觸發 refresh 的那個 chunk 仍會顯示；`[CUDA]` A/B `v2_refresh_changed = 0`。
+
+### [ ] T-94 V2 輸出節奏開關（M1、D1）
+- deps：T-35
+- 做什麼：`gen.v2_pace`（預設 false，維持「新解碼立即顯示」）：開啟時一個 chunk 的幀平均分配在 GPU 的 chunk 間隔內，最多多一個 chunk 的延遲。
+- 驗收：開啟時同一 chunk 的幀不會在一個間隔內連續 pop；關閉時行為與現在相同；`[HUMAN][CUDA]` A/B 目視決定預設。
+
+### [ ] T-95 相機只保留最新幀（M6、C10）
+- deps：T-10
+- 做什麼：WebcamSource 設 `CAP_PROP_BUFFERSIZE=1`、可選 `camera.fourcc`（例如 MJPG）；即時模式用獨立抓幀執行緒只保留最新一幀，時間戳在抓到時記錄。
+- 驗收：處理比相機慢時拿到的是最新幀（假 VideoCapture 測試）；不支援的屬性記入 `unsupported`；`[HUMAN]` 拍碼錶比較延遲。
+
+### [ ] T-96 資源釋放與 SD1.5 熱更新競態（M12）
+- deps：T-52, T-31
+- 做什麼：`BoothApp.close()` 個別保護每個物件；`from_config` 中途失敗時釋放已建立的資源；SD1.5 `load_theme` 熱更新與 `generate` 用同一把鎖。
+- 驗收：其中一個 close 丟例外時其他仍被關閉；建構中途失敗時已開的資源被關閉。
+
+### [ ] T-97 CPU 執行緒上限可設定（M13、D9）
+- deps：T-52
+- 做什麼：`runtime.cpu_threads`（booth 與 server 各自，0 = 不限制），預設值維持現狀；在 numpy／cv2 import 前設定環境變數。
+- 驗收：設定 0 時不呼叫 `limit_cpu_threads`；設定 n 時環境變數為 n。
+
+### [ ] T-98 V2 主題與文件（M8、C11、C12、C15）
+- deps：T-40
+- 做什麼：示範主題 prompt 只描述人物、拿掉否定詞（「no logos」）；V2 載入主題時對不使用的欄位（negative_prompt、seed、steps、guidance_scale）印一次警告；更新 D-23、D-34、授權表、CUDA_SETUP 的 fps 出處、nvidia 範本的過期註解。
+- 驗收：主題 lint 通過、prompt 不含否定詞與背景描述；`make check` 通過。
+
+### [ ] T-99 V2 專用 bench（H5、C14）
+- deps：T-80
+- 做什麼：`tools/bench_v2.py`：依 PTS 以相機速率餵影片給 V2（本機或 remote），量只計新幀的 fps、幀間隔 p50/p95、最長定格、chunk ms、TTFF、sink refresh 次數；有 `nvidia-smi` 時取樣 GPU 使用率與顯存；跑 N 次取中位數，紀錄附設定。
+- 驗收：用假 pipeline 在 Mac 可跑並輸出 `reports/bench_v2.json`；`[CUDA]` 在 NVIDIA 主機跑出基準。
+
+### [ ] T-100 條件找不到時記錄、條件歷史依生成器決定（低）
+- deps：T-52
+- 做什麼：`_conds` 找不到來源幀時記 `cond_miss`；非 V2 生成器的 `COND_HISTORY` 縮小。
+- 驗收：log 出現 `cond_miss` 計數；SD1.5／Passthrough 只保留少量條件。
+
+### [ ] T-101 空場景背景只在確定沒人時更新（M15）
+- deps：T-40
+- 做什麼：連續 `cutout.plate_empty_frames` 幀沒有任何人（含未確認的 track）才更新空場景背景。
+- 驗收：有人剛入鏡、尚未確認的幀不會被存成背景。
+
+### [!] T-102 需要上游原始碼或 GPU 才能做的項目（M7、M10、H8、M14）
+- deps：—
+- 做什麼：strength／時間步對應與 `start_idx`（M7）、OOM 降級階梯（M10）、鎖定 V2 版本的安裝腳本（H8）、CLIP 等品質指標（M14，需先核准權重授權）。
+- 狀態：BLOCKED，見 PROGRESS。
+
 ---
 
 ## 人工確認清單（loop 會在 PROGRESS 更新）

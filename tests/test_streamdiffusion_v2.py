@@ -373,6 +373,34 @@ def test_result_frame_id_is_the_source_camera_frame() -> None:
         g.close()
 
 
+def test_chunk_error_does_not_shift_later_frame_ids() -> None:
+    """T-85: a failed chunk's ids are dropped, so later decodes keep their own source id."""
+
+    class FailOnce(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            self.chunks.append(frames.copy())
+            if len(self.chunks) == 2:
+                raise RuntimeError("transient")
+            return 255 - frames
+
+    g, _pipe = _gen(FailOnce(chunk_size=2))
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(3):  # chunk [0, 1, 2] decodes
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 1)
+        for i in range(3, 5):  # chunk [3, 4] fails
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunk_errors"] == 1)
+        for i in range(5, 7):  # chunk [5, 6] decodes
+            g.generate(_req(src, i))
+        _wait(lambda: g.health()["chunks_out"] == 2)
+        assert g.generate(_req(src, 7)).frame_id == 5  # not 3 (the failed chunk)
+        assert g.generate(_req(src, 8)).frame_id == 6
+    finally:
+        g.close()
+
+
 def test_sink_refresh_when_the_scene_leaves_the_first_frames() -> None:
     g, pipe = _gen(FakePipeline(chunk_size=2), refresh_changed=0.5, refresh_min_s=0.0)
     try:
