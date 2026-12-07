@@ -100,8 +100,11 @@ class GenConfig:
     v2_mode: str = "single"  # "single" | "single-wo"
     v2_use_taehv: bool = True
     v2_steps: int = 2
-    # Display lag so the GPU can keep a full chunk queue (Lucy-style). 0 = block in generate().
-    v2_delay_s: float = 1.0
+    # Jitter buffer between the GPU thread and the LED. Keep it short: live feel is low lag.
+    # 0 = block in generate().
+    v2_delay_s: float = 0.5
+    v2_fps: int = 16  # model frame rate; the camera is subsampled to it (PTS)
+    v2_stall_s: float = 3.0  # chunks fed but no output this long -> error + stream reset
     # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
     # Also auto-on when generator or server.generator is streamdiffusionv2.
     restyle_path: bool = False
@@ -206,6 +209,10 @@ class AppConfig:
             raise ConfigError("gen.v2_steps must be in 1..4")
         if not 0.0 <= self.gen.v2_delay_s <= 8.0:
             raise ConfigError("gen.v2_delay_s must be in 0..8")
+        if not 1 <= self.gen.v2_fps <= 60:
+            raise ConfigError("gen.v2_fps must be in 1..60")
+        if not 0.1 <= self.gen.v2_stall_s <= 60.0:
+            raise ConfigError("gen.v2_stall_s must be in 0.1..60")
         if self.gen.transport not in ("jpeg", "raw", "shm"):
             raise ConfigError(f"gen.transport must be raw/jpeg/shm, got {self.gen.transport!r}")
         if self.photo.share_mode not in ("display_only", "lan_qr"):

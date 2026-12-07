@@ -53,8 +53,9 @@ def _gen(
     return g, pipe
 
 
-def _req(img: np.ndarray, fid: int = 0) -> GenRequest:
-    return GenRequest(fid, fid * 33, img, {}, "t", 0)
+def _req(img: np.ndarray, fid: int = 0, fps: float = 30.0) -> GenRequest:
+    """``fps`` sets the PTS spacing; delay mode subsamples the camera to the model fps."""
+    return GenRequest(fid, int(round(fid * 1000.0 / fps)), img, {}, "t", 0)
 
 
 def test_holds_camera_until_first_chunk_then_inverts() -> None:
@@ -211,17 +212,18 @@ def test_delay_holds_restyle_until_buffer_is_full() -> None:
     src = np.full((8, 8, 3), 200, np.uint8)
     try:
         for i in range(3):
-            assert g.generate(_req(src, i)).image.mean() > 150
+            assert g.generate(_req(src, i, fps=10)).image.mean() > 150
         _wait_queued(g, 1)
         assert g.health()["hold"] == 10
-        still = g.generate(_req(src, 50))
+        still = g.generate(_req(src, 50, fps=10))
         assert still.image.mean() > 150  # not yet past the hold
         for i in range(51, 80):
-            g.generate(_req(src, i))
+            g.generate(_req(src, i, fps=10))
+            time.sleep(0.01)
             if g.health()["queued"] > 10:
                 break
         _wait_queued(g, 11)
-        shown = g.generate(_req(src, 90)).image
+        shown = g.generate(_req(src, 90, fps=10)).image
         assert shown.mean() < 80  # inverted restyle
     finally:
         g.close()
@@ -250,14 +252,15 @@ def test_delay_keeps_playing_when_queue_falls_below_hold() -> None:
     src = np.full((8, 8, 3), 200, np.uint8)
     try:
         for i in range(8):
-            g.generate(_req(src, i))
+            g.generate(_req(src, i, fps=10))
+            time.sleep(0.01)
             if g.health()["queued"] >= 3:
                 break
         _wait_queued(g, 3)
-        first = g.generate(_req(src, 20)).image.mean()
+        first = g.generate(_req(src, 20, fps=10)).image.mean()
         assert 20 < first < 55  # ~40
-        time.sleep(0.12)
-        second = g.generate(_req(src, 21)).image.mean()
+        time.sleep(0.3)
+        second = g.generate(_req(src, 21, fps=10)).image.mean()
         assert second > first + 10  # ~60; would stay ~40 if hold floor froze playback
     finally:
         g.close()
@@ -277,6 +280,127 @@ def test_factory_passes_delay(tmp_path: Path, monkeypatch) -> None:
     try:
         assert isinstance(g, StreamDiffusionV2Generator)
         assert g.cfg.delay_s == 2.0 and g.health()["worker"] is True
+    finally:
+        g.close()
+
+
+def _delay_gen(pipe: FakePipeline, **kw) -> StreamDiffusionV2Generator:
+    kw.setdefault("delay_s", 0.2)
+    kw.setdefault("fps", 10)
+    return StreamDiffusionV2Generator(
+        _cfg(**kw), pipeline_factory=lambda _c: pipe, require_cuda=False
+    )
+
+
+def _feed_until(g: StreamDiffusionV2Generator, cond, start: int = 0, timeout: float = 3.0) -> int:
+    """Feed frames on the 10 fps grid until ``cond(health)``; return the next frame id."""
+    src = np.full((8, 8, 3), 200, np.uint8)
+    t0, i = time.monotonic(), start
+    while time.monotonic() - t0 < timeout:
+        g.generate(_req(src, i, fps=10))
+        i += 1
+        if cond(g.health()):
+            return i
+        time.sleep(0.01)
+    raise AssertionError(f"condition not met: {g.health()}")
+
+
+def test_gpu_thread_survives_unexpected_errors() -> None:
+    """An exception outside process_chunk used to kill the thread: LED froze, health ok."""
+
+    class BadTheme(FakePipeline):
+        def prepare(self, prompt: str) -> None:
+            super().prepare(prompt)
+            if prompt == "boom":
+                raise RuntimeError("CUDA out of memory")
+
+    pipe = BadTheme(chunk_size=2)
+    g = _delay_gen(pipe)
+    try:
+        g.load_theme(ThemeParams(prompt="boom"))
+        _feed_until(g, lambda h: h.get("chunk_errors", 0) >= 1)
+        assert g.health()["worker"] is True and "out of memory" in g.health()["error"]
+        g.load_theme(ThemeParams(prompt="ok"))
+        _feed_until(g, lambda h: h["chunks_out"] >= 1)
+        assert g.health()["ok"] and g.health()["worker"]
+    finally:
+        g.close()
+
+
+@pytest.mark.parametrize("failure", ["raise", "none"])
+def test_stalled_stream_raises_and_resets(failure: str) -> None:
+    """First chunk decodes, then nothing: generate() must not serve that frame forever."""
+
+    class FirstOnly(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            if self.chunks and len(self.prompts) == 1:
+                self.chunks.append(frames.copy())
+                if failure == "raise":
+                    raise RuntimeError("shape mismatch")
+                return None
+            return super().process_chunk(frames)
+
+    pipe = FirstOnly(chunk_size=2)
+    g = _delay_gen(pipe, stall_s=0.3)
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        i = _feed_until(g, lambda h: h["chunks_out"] >= 1 and h["chunks_in"] >= 2)
+        with pytest.raises(GenerationError, match="no frame"):
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 3.0:
+                g.generate(_req(src, i, fps=10))
+                i += 1
+                time.sleep(0.02)
+        assert g.health()["stall_resets"] == 1
+        # the reset re-prepared the stream and output flows again
+        _feed_until(g, lambda h: len(pipe.prompts) >= 2 and h["chunks_out"] >= 2, start=i)
+    finally:
+        g.close()
+
+
+def test_inline_stall_raises_and_reprepares() -> None:
+    class NoneAfterFirst(FakePipeline):
+        def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
+            if self.chunks:
+                return None
+            return super().process_chunk(frames)
+
+    pipe = NoneAfterFirst(chunk_size=2)
+    g = StreamDiffusionV2Generator(
+        _cfg(stall_s=0.05), pipeline_factory=lambda _c: pipe, require_cuda=False
+    )
+    src = np.full((8, 8, 3), 200, np.uint8)
+    for i in range(5):
+        g.generate(_req(src, i))
+    time.sleep(0.1)
+    with pytest.raises(GenerationError, match="stream reset"):
+        g.generate(_req(src, 6))
+    assert len(pipe.prompts) == 2
+
+
+def test_camera_is_subsampled_to_model_fps() -> None:
+    pipe = SlowPipeline(delay=5.0, chunk_size=8)  # GPU busy: frames stay in the buffer
+    g = _delay_gen(pipe, fps=15, delay_s=1.0)
+    src = np.full((8, 8, 3), 200, np.uint8)
+    try:
+        for i in range(9):  # 30 fps camera, 0.3 s -> ~5 frames kept at 15 fps
+            g.generate(_req(src, i, fps=30))
+        assert g.health()["buffered"] == 5
+    finally:
+        g._stop.set()
+
+
+def test_gpu_takes_newest_frames_when_behind() -> None:
+    pipe = FakePipeline(chunk_size=2)
+    g = _delay_gen(pipe, delay_s=0.5, fps=10)
+    try:
+        with g._lock:  # simulate a backlog that piled up while the GPU was busy
+            for v in range(6):
+                g._buf.append(np.full((8, 8, 3), v * 10, np.uint8))
+        _feed_until(g, lambda h: h["chunks_in"] >= 1, start=100, timeout=1.0)
+        first = pipe.chunks[0]
+        assert first.shape[0] == 3 and first[0].mean() >= 30  # oldest frames dropped
+        assert g.health()["dropped_in"] >= 3
     finally:
         g.close()
 

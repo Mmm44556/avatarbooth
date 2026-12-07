@@ -42,6 +42,8 @@ def test_toml_and_overrides(tmp_path: Path) -> None:
         ("[gen]\nwidth = 500\n", "multiple of 8"),
         ("[gen]\nv2_delay_s = -1\n", "v2_delay_s"),
         ("[gen]\nv2_delay_s = 9\n", "v2_delay_s"),
+        ("[gen]\nv2_fps = 0\n", "v2_fps"),
+        ("[gen]\nv2_stall_s = 0\n", "v2_stall_s"),
         ("[vision]\ninteraction_zone = [0.5, 0, 0.2, 1]\n", "interaction_zone"),
     ],
 )

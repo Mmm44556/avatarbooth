@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-35.b V2 畫面停在第一次生成（卡死）＋降延遲  [~]
+- 做了什麼：V2 不再無聲卡住。GPU 執行緒整圈包 try/except，不會死掉；已餵 chunk 卻 `gen.v2_stall_s`（3 s）沒輸出（例外、一直回 None、執行緒死）→ `generate()` 拋 `GenerationError` 並重設串流（re-prepare）。booth `GenWorker` 也攔非 GenerationError（之前會讓 worker 死掉、`latest()` 永遠同一張、看門狗不觸發）。`health()` 加 `chunks_in/out`、`none_chunks`、`chunk_errors`、`dropped_in`、`stall_resets`、`gpu_fps`、`last_output_age_s`。
+- 效能：相機依 PTS 降頻到 `gen.v2_fps`（16），30 fps 相機約省一半 GPU 工作；GPU 落後時只取最新幀（舊輸入丟掉，不排隊，輸入緩衝上限從 hold+4·cs 降到 2·(cs+1)）；播放速度跟實測 GPU 速率，佇列超過 hold+cs 時加速 25% 追上；`v2_delay_s` 預設 1.0 → 0.5；warm-up 的黑幀不再播給客人看。
+- 量測數字：Mac fake pipeline 測試通過；CUDA 實測待 NVIDIA。
+- 下一輪注意事項：NVIDIA 上看 health：`stall_resets` 一直增加且 `none_chunks` 大 → 上游 `denoise_chunk` 一直回 None，試 `v2_mode = "single-wo"`；`chunk_errors` 大 → 看 `error`。跨機器 `transport = "raw"` 512×896 每幀約 1.4 MB 雙向，30 fps 接近 1 GbE 上限，跨機器請用 jpeg。`test_nvidia_example_config_is_valid` 還期待 512×896，但範例已改 384×672（34e2116），之前就失敗了。
+
 ## 2026-12-07  T-84 撤回角色圖路徑（D-35）  [x]
 - 做了什麼：移除 D-33 `appearance=character` / `character.png` img2img 起點。生成一律用鏡頭畫面。示範主題改 `controls = []`、拿掉 pose ControlNet 表。`character.png` 刪除（真實球員照片，D-05）。SD1.5 StreamDiffusion 後端保留。
 - 量測數字：Mac 上 theme / compositor / app（不含 slow）通過。`pytest -m "not slow"` 其餘失敗與本任務無關：MediaPipe 權重未下載、`config.nvidia.example.toml` 已是 384×672、`test_rss_is_sampled` 取樣 frame 61 vs 60。

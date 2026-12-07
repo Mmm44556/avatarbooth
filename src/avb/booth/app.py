@@ -168,6 +168,9 @@ class GenWorker:
             except GenerationError as e:
                 with self._lock:
                     self.error = self._unreported = str(e)
+            except Exception as e:  # noqa: BLE001 - a dead worker froze the last frame
+                with self._lock:
+                    self.error = self._unreported = f"{type(e).__name__}: {e}"
             finally:
                 with self._lock:
                     self._busy_since = None

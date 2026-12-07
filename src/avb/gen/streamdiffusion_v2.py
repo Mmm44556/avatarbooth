@@ -6,9 +6,9 @@ chunk when it is full, and holds the last decoded frame in between so the LED
 never goes black.
 
 With ``delay_s > 0`` (default via ``gen.v2_delay_s``) a GPU thread consumes chunks
-while ``generate()`` only enqueues the camera frame and pops a delayed decode.
-That is the Lucy-style trade: a few seconds of lag so the GPU stays busy and the
-ZeroMQ timeout does not fire on a long DiT step.
+while ``generate()`` only enqueues the camera frame and pops a delayed decode, so the
+ZeroMQ timeout does not fire on a long DiT step. Keep the delay short: live feel comes
+from low lag, and the delay is only a jitter buffer.
 
 ``torch`` / ``streamdiffusionv2`` are imported only when the generator is built.
 Do not put StreamDiffusionV2 in ``uv.lock``: it pins numpy/diffusers versions that
@@ -63,6 +63,7 @@ class V2BackendConfig:
     use_taehv: bool = True
     fps: int = 16
     delay_s: float = 0.0  # 0 = process inside generate(); >0 = GPU thread + playback lag
+    stall_s: float = 3.0  # chunks fed but no output this long -> GenerationError + reset
 
 
 def cuda_available() -> bool:
@@ -90,7 +91,17 @@ def _to_uint8_video(arr: np.ndarray) -> np.ndarray:
 
 
 class StreamDiffusionV2Generator:
-    """Frame-in / frame-out wrapper around a chunked V2 pipeline."""
+    """Frame-in / frame-out wrapper around a chunked V2 pipeline.
+
+    Never freezes silently: a dead GPU thread, a chunk that keeps failing, or a stream
+    that keeps returning None (no output for ``stall_s`` although chunks were fed) raises
+    ``GenerationError`` from ``generate()`` and re-prepares the stream, so the booth sees
+    an unhealthy generator instead of the last decoded frame forever.
+
+    Latency (delay mode): camera frames are subsampled to ``fps`` by PTS, the GPU thread
+    always takes the newest frames (stale input is dropped, not queued), and playback is
+    paced at the measured GPU rate so a slow GPU plays smoothly instead of burst-then-hold.
+    """
 
     def __init__(
         self,
@@ -103,6 +114,8 @@ class StreamDiffusionV2Generator:
             raise ValueError(f"v2 mode must be single|single-wo, got {cfg.mode!r}")
         if cfg.delay_s < 0:
             raise ValueError(f"v2 delay_s must be >= 0, got {cfg.delay_s}")
+        if cfg.stall_s <= 0:
+            raise ValueError(f"v2 stall_s must be > 0, got {cfg.stall_s}")
         if require_cuda and not cuda_available():
             raise GenerationError("StreamDiffusionV2 needs an NVIDIA GPU with CUDA")
         if not cfg.checkpoint_folder:
@@ -126,6 +139,21 @@ class StreamDiffusionV2Generator:
         self._pending_theme: ThemeParams | None = None
         self._epoch = 0
         self._next_play = 0.0
+        self._next_in_ts: float | None = None  # PTS (ms) of the next camera frame to keep
+        self._last_in_ts: int | None = None
+        # GPU frames/s measured on process_chunk; playback is paced at min(fps, this)
+        self._rate_fps = float(max(cfg.fps, 1))
+        # stall watch: chunks fed since the last decoded output, and when that was
+        self._fed_since_out = 0
+        self._last_out_t = time.monotonic()
+        self.stats = {
+            "chunks_in": 0,
+            "chunks_out": 0,
+            "none_chunks": 0,
+            "chunk_errors": 0,
+            "dropped_in": 0,
+            "stall_resets": 0,
+        }
         self._worker: threading.Thread | None = None
         self._pipe_ready = threading.Event()
         self._pipe_error: str | None = None
@@ -148,6 +176,12 @@ class StreamDiffusionV2Generator:
             return 0
         return max(1, int(round(self.cfg.delay_s * max(self.cfg.fps, 1))))
 
+    def _chunk_size(self) -> int:
+        return max(self._pipe.chunk_size if self._pipe is not None else 4, 1)
+
+    def _ctx(self) -> Any:
+        return self._lock if self._worker is not None else nullcontext()
+
     def _apply_theme(self, theme: ThemeParams) -> None:
         assert self._pipe is not None
         set_noise = getattr(self._pipe, "set_noise_scale", None)
@@ -155,36 +189,42 @@ class StreamDiffusionV2Generator:
             set_noise(theme.strength)
         self._pipe.prepare(theme.prompt)
 
+    def _reset_stream_locked(self) -> None:
+        """Drop every buffered frame and restart playback (caller holds the lock in
+        delay mode). ``prepare()`` itself is the caller's job."""
+        self._epoch += 1
+        self._buf.clear()
+        self._out.clear()
+        self._last = None
+        self._playing = False
+        self._warm = False
+        self._next_play = 0.0
+        self._fed_since_out = 0
+        self._last_out_t = time.monotonic()
+
     def load_theme(self, theme: ThemeParams) -> None:
         self.theme = theme
         if self._worker is None:
             self._apply_theme(theme)
-            self._buf.clear()
-            self._out.clear()
-            self._last = None
-            self._playing = False
-            self._warm = False
+            self._reset_stream_locked()
             return
         with self._lock:
             self._pending_theme = theme
-            self._epoch += 1
-            self._buf.clear()
-            self._out.clear()
-            self._last = None
-            self._playing = False
-            self._warm = False
-            self._next_play = 0.0
+            self._reset_stream_locked()
+
+    # ------------------------------------------------------------------ per frame
 
     def generate(self, req: GenRequest) -> GenResult:
         t0 = time.perf_counter()
         img = req.image
         if img.ndim != 3 or img.shape[2] != 3 or img.dtype != np.uint8:
             raise GenerationError(f"expected (h, w, 3) uint8 image, got {img.shape} {img.dtype}")
-        frame_in = _resize(img, self.cfg.width, self.cfg.height)
+        self._check_alive()
         if self._worker is None:
-            self._buf.append(frame_in)
+            self._buf.append(_resize(img, self.cfg.width, self.cfg.height))
             self._consume_ready_chunk(epoch=self._epoch)
-        else:
+        elif self._keep_input(int(req.timestamp_ms)):
+            frame_in = _resize(img, self.cfg.width, self.cfg.height)
             with self._lock:
                 self._buf.append(frame_in)
                 self._trim_input_locked()
@@ -194,51 +234,109 @@ class StreamDiffusionV2Generator:
         self._last_latency_ms = latency
         return GenResult(req.frame_id, frame, latency, skipped=False)
 
+    def _check_alive(self) -> None:
+        """Raise instead of serving a frozen frame (dead GPU thread or stalled stream)."""
+        w = self._worker
+        if w is not None and not w.is_alive() and not self._stop.is_set():
+            raise GenerationError(f"V2 GPU thread stopped: {self._error or 'unknown error'}")
+        with self._ctx():
+            # the very first output may include CUDA warm-up / compile: give it longer
+            limit = self.cfg.stall_s if self.stats["chunks_out"] else max(self.cfg.stall_s, 30.0)
+            idle = time.monotonic() - self._last_out_t
+            if self._fed_since_out == 0 or idle <= limit:
+                return
+            fed = self._fed_since_out
+            self.stats["stall_resets"] += 1
+            if w is not None:
+                self._pending_theme = self.theme  # re-prepare on the GPU thread
+            self._reset_stream_locked()
+        if w is None:
+            self._apply_theme(self.theme)
+        why = f"; last error: {self._error}" if self._error else ""
+        raise GenerationError(
+            f"V2 produced no frame for {idle:.1f} s after {fed} chunks; stream reset{why}"
+        )
+
+    def _keep_input(self, ts_ms: int) -> bool:
+        """Subsample the camera to the model rate by PTS (30 fps camera -> ~16 fps in).
+
+        V2 is trained at ``fps``; feeding every camera frame doubles GPU work and makes
+        motion look slow. A timestamp that goes backwards (new source) restarts the clock.
+        """
+        interval = 1000.0 / max(self.cfg.fps, 1)
+        if self._last_in_ts is not None and ts_ms < self._last_in_ts:
+            self._next_in_ts = None
+        self._last_in_ts = ts_ms
+        nxt = self._next_in_ts
+        if nxt is not None and ts_ms < nxt:
+            return False
+        # stay on the fps grid; after a long gap restart it at this frame
+        self._next_in_ts = (
+            nxt + interval if nxt is not None and ts_ms - nxt < interval else ts_ms + interval
+        )
+        return True
+
+    def _need(self) -> int:
+        return self._chunk_size() + (0 if self._warm else 1)
+
     def _trim_input_locked(self) -> None:
-        cs = self._pipe.chunk_size if self._pipe is not None else 8
-        max_in = self._hold_frames() + 4 * max(cs, 1)
-        extra = len(self._buf) - max_in
+        # only the newest chunk's worth matters: older frames would only add lag
+        extra = len(self._buf) - 2 * (self._chunk_size() + 1)
         if extra > 0:
             del self._buf[:extra]
+            self.stats["dropped_in"] += extra
 
     def _consume_ready_chunk(self, epoch: int) -> None:
         """Inline path (delay_s == 0): run at most one chunk on this thread."""
         assert self._pipe is not None
-        need = self._pipe.chunk_size + (0 if self._warm else 1)
+        need = self._need()
         if len(self._buf) < need:
             return
         chunk = np.stack(self._buf[:need], axis=0)
         del self._buf[:need]
+        self.stats["chunks_in"] += 1
+        self._fed_since_out += 1
         self._decode_chunk(chunk, epoch)
 
     def _decode_chunk(self, chunk: np.ndarray, epoch: int) -> None:
         assert self._pipe is not None
+        t0 = time.perf_counter()
         try:
             decoded = self._pipe.process_chunk(chunk)
-        except Exception as e:  # keep serving the last frame; report via health
+            video = None if decoded is None else _to_uint8_video(np.asarray(decoded))
+        except Exception as e:  # keep serving; the stall watch escalates if it persists
             self._error = f"{type(e).__name__}: {e}"
+            self.stats["chunk_errors"] += 1
             return
+        dt = time.perf_counter() - t0
         self._error = None
-        if decoded is None:
+        if video is None:
+            self.stats["none_chunks"] += 1
             return
-        video = _to_uint8_video(np.asarray(decoded))
         if video.ndim == 3:
             video = video[None]
-        if self._worker is None:
-            self._out.extend(video)
-            self._warm = True
-            return
-        with self._lock:
+        with self._ctx():
             if epoch != self._epoch:
                 return
             self._out.extend(video)
             self._warm = True
+            self.stats["chunks_out"] += 1
+            self._fed_since_out = 0
+            self._last_out_t = time.monotonic()
+            if dt > 0:
+                self._rate_fps = 0.7 * self._rate_fps + 0.3 * (len(video) / dt)
+
+    def _play_interval(self, queued: int) -> float:
+        fps = float(max(int(self.cfg.fps), 1))
+        interval = 1.0 / min(fps, max(self._rate_fps, 4.0))
+        if queued > self._hold_frames() + self._chunk_size():
+            interval *= 0.75  # behind: catch up so lag does not grow past the hold
+        return interval
 
     def _playback(self, out_h: int, out_w: int, camera: np.ndarray) -> np.ndarray:
         hold = self._hold_frames()
         now = time.monotonic()
-        ctx = self._lock if self._worker is not None else nullcontext()
-        with ctx:
+        with self._ctx():
             if hold > 0:
                 # Start only after the delay buffer is full. After that, keep playing
                 # even if GPU underruns below ``hold`` — otherwise the character freezes.
@@ -246,7 +344,9 @@ class StreamDiffusionV2Generator:
                 if now >= self._next_play and ready:
                     self._last = self._out.popleft()
                     self._playing = True
-                    self._next_play = now + 1.0 / max(int(self.cfg.fps), 1)
+                    # pace from the previous slot so call jitter averages out
+                    base = self._next_play if now - self._next_play < 0.1 else now
+                    self._next_play = base + self._play_interval(len(self._out))
             elif self._out:
                 self._last = self._out.popleft()
                 self._playing = True
@@ -254,6 +354,8 @@ class StreamDiffusionV2Generator:
         if last is None:
             return _resize(camera, out_w, out_h)
         return _resize(last, out_w, out_h)
+
+    # ------------------------------------------------------------------ GPU thread
 
     def _run_delayed(self) -> None:
         try:
@@ -265,62 +367,83 @@ class StreamDiffusionV2Generator:
             self._pipe_ready.set()
             return
         self._pipe_ready.set()
-        assert self._pipe is not None
         while not self._stop.is_set():
-            pending: ThemeParams | None = None
-            chunk: np.ndarray | None = None
-            epoch = 0
-            with self._lock:
-                pending = self._pending_theme
-                self._pending_theme = None
-                hold = self._hold_frames()
-                cs = max(self._pipe.chunk_size, 1)
-                backed = len(self._out) >= hold + 2 * cs
-                need = self._pipe.chunk_size + (0 if self._warm else 1)
-                if pending is None and not backed and len(self._buf) >= need:
-                    chunk = np.stack(self._buf[:need], axis=0)
-                    del self._buf[:need]
-                    epoch = self._epoch
-            if pending is not None:
+            try:
+                self._delayed_step()
+            except Exception as e:  # never let the thread die: that froze the LED
+                self._error = f"{type(e).__name__}: {e}"
+                self.stats["chunk_errors"] += 1
+                self._stop.wait(0.1)
+
+    def _delayed_step(self) -> None:
+        chunk: np.ndarray | None = None
+        epoch = 0
+        with self._lock:
+            pending = self._pending_theme
+            self._pending_theme = None
+            backed = len(self._out) >= self._hold_frames() + 2 * self._chunk_size()
+            need = self._need()
+            if pending is None and not backed and len(self._buf) >= need:
+                # newest frames only: when the GPU is behind, skip ahead instead of lagging
+                self.stats["dropped_in"] += len(self._buf) - need
+                chunk = np.stack(self._buf[-need:], axis=0)
+                self._buf.clear()
+                epoch = self._epoch
+                self.stats["chunks_in"] += 1
+                self._fed_since_out += 1
+        if pending is not None:
+            try:
                 self._apply_theme(pending)
-                continue
-            if chunk is None:
-                self._stop.wait(0.005)
-                continue
-            self._decode_chunk(chunk, epoch)
+            except Exception:
+                with self._lock:  # retry unless a newer theme arrived meanwhile
+                    if self._pending_theme is None:
+                        self._pending_theme = pending
+                raise
+            with self._lock:
+                self._last_out_t = time.monotonic()  # prepare time is not a stall
+            return
+        if chunk is None:
+            self._stop.wait(0.005)
+            return
+        self._decode_chunk(chunk, epoch)
 
     def warmup(self) -> None:
         dummy = np.zeros((self.cfg.height, self.cfg.width, 3), np.uint8)
         hold = self._hold_frames()
-        cs = self._pipe.chunk_size if self._pipe is not None else 4
+        cs = self._chunk_size()
         deadline = time.monotonic() + (120.0 if self._worker is not None else 1.0)
         i = 0
         limit = max(hold + cs * 8, 16)
         while i < limit and time.monotonic() < deadline:
-            with self._lock if self._worker is not None else nullcontext():
-                queued = len(self._out)
-                pending = len(self._buf)
             if self._worker is None:
                 self.generate(GenRequest(-1 - i, 0, dummy, {}, self.theme.theme_id, 0))
                 i += 1
                 if self._last is not None:
                     break
                 continue
+            with self._lock:
+                queued, pending = len(self._out), len(self._buf)
+                if queued <= hold and pending < 2 * cs:
+                    self._buf.append(dummy)  # bypass PTS subsampling
+                    i += 1
             if queued > hold:
                 break
-            if pending < 2 * cs:
-                self.generate(GenRequest(-1 - i, 0, dummy, {}, self.theme.theme_id, 0))
-                i += 1
-            else:
+            if pending >= 2 * cs:
                 time.sleep(0.02)
+        with self._ctx():
+            warm = self.stats["chunks_in"] > 0
+            self._reset_stream_locked()  # never play warm-up frames to the guest
+            self._warm = warm  # the pipeline stream itself was not re-prepared
         self._frames = 0
 
     def health(self) -> dict[str, Any]:
-        ctx = self._lock if self._worker is not None else nullcontext()
-        with ctx:
+        with self._ctx():
             buffered, queued = len(self._buf), len(self._out)
+            out_age = time.monotonic() - self._last_out_t
+            stats = dict(self.stats)
+        alive = self._worker is None or self._worker.is_alive()
         h: dict[str, Any] = {
-            "ok": self._error is None,
+            "ok": self._error is None and alive,
             "backend": "streamdiffusionv2",
             "theme_id": self.theme.theme_id,
             "params_version": self.theme.params_version,
@@ -331,8 +454,12 @@ class StreamDiffusionV2Generator:
             "queued": queued,
             "delay_s": self.cfg.delay_s,
             "hold": self._hold_frames(),
+            "fps": self.cfg.fps,
+            "gpu_fps": round(self._rate_fps, 2),
+            "last_output_age_s": round(out_age, 3),
             "worker": bool(self._worker is not None and self._worker.is_alive()),
             "checkpoint": self.cfg.checkpoint_folder,
+            **stats,
         }
         if self._error:
             h["error"] = self._error
