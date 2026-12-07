@@ -218,8 +218,21 @@ class StreamDiffusionV2Generator:
     def _need(self) -> int:
         return self._chunk_size() + (0 if self._warm else 1)
 
+    def _warn_ignored(self, theme: ThemeParams) -> None:
+        """Once: theme fields V2 does not use, so nobody tunes them in vain (T-98)."""
+        if getattr(self, "_warned", False) or not theme.negative_prompt:
+            return
+        self._warned = True
+        print(
+            "avb-v2: theme negative_prompt, seed, steps and guidance_scale are not used by "
+            "StreamDiffusionV2 (gen.v2_steps sets the steps). Brand safety on this path "
+            "relies on the prompt wording, the blocklist and review (D-23).",
+            flush=True,
+        )
+
     def _apply_theme(self, theme: ThemeParams) -> None:
         assert self._pipe is not None
+        self._warn_ignored(theme)
         set_noise = getattr(self._pipe, "set_noise_scale", None)
         if callable(set_noise):
             set_noise(theme.strength)

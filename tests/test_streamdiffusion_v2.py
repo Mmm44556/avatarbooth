@@ -641,3 +641,28 @@ def test_pace_spreads_a_chunk_over_the_chunk_interval(pace: bool) -> None:
             assert shown == [10, 11, 12, 13]  # back to back
     finally:
         g.close()
+
+
+def test_ignored_theme_fields_warn_once(capsys) -> None:
+    """T-98: V2 says once that negative_prompt / seed / steps / guidance are not used."""
+    g, _pipe = _gen(theme=ThemeParams(prompt="a"))
+    try:
+        g.load_theme(ThemeParams(prompt="b"))
+        time.sleep(0.05)
+        out = capsys.readouterr().out
+        assert out.count("not used by StreamDiffusionV2") == 1
+    finally:
+        g.close()
+
+
+def test_demo_theme_prompts_have_no_negations_or_venue() -> None:
+    """T-98: person_on_camera keeps the real background: prompts describe the person only,
+    and negations ("no logos") are not used (they can prime the very thing)."""
+    from avb.booth.theme import ThemeLibrary
+
+    root = Path(__file__).resolve().parents[1] / "themes"
+    lib = ThemeLibrary(root)
+    for tid in lib.ids:
+        t = lib.get(tid)
+        p = t.params.prompt.lower()
+        assert " no " not in f" {p} " and "stadium" not in p and "crowd" not in p, tid

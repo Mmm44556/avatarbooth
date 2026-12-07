@@ -4,7 +4,7 @@ description = "Dusk derby. Visitor restyled into an orange kit."
 mode = "person_on_camera"  # generated people over the real camera background
 
 [generation]
-prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain orange and black football jersey with no logos and no crest, standing in a football stadium at dusk, warm floodlights, cinematic"
+prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain orange and black football jersey, soft natural light, cinematic"
 negative_prompt = "deformed hands, extra fingers, extra limbs, suit, jacket, hoodie, indoor room, office, green screen, logo, crest, text, watermark"
 strength = 0.7
 guidance_scale = 1.0

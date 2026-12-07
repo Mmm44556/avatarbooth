@@ -276,7 +276,7 @@
 - 做什麼：`runtime.cpu_threads`（booth 與 server 各自，0 = 不限制），預設值維持現狀；在 numpy／cv2 import 前設定環境變數。
 - 驗收：設定 0 時不呼叫 `limit_cpu_threads`；設定 n 時環境變數為 n。
 
-### [ ] T-98 V2 主題與文件（M8、C11、C12、C15）
+### [~] T-98 V2 主題與文件（M8、C11、C12、C15）
 - deps：T-40
 - 做什麼：示範主題 prompt 只描述人物、拿掉否定詞（「no logos」）；V2 載入主題時對不使用的欄位（negative_prompt、seed、steps、guidance_scale）印一次警告；更新 D-23、D-34、授權表、CUDA_SETUP 的 fps 出處、nvidia 範本的過期註解。
 - 驗收：主題 lint 通過、prompt 不含否定詞與背景描述；`make check` 通過。

@@ -98,7 +98,7 @@ uv run --no-sync avb-server --supervise --generator streamdiffusion --bind tcp:/
 
 **不要和 SD1.5 StreamDiffusion 裝在同一個環境。** V2 鎖 `diffusers==0.35.1`、`numpy==1.24.4`。正式機請另開一個目錄／venv，只跑 `avb-server --generator streamdiffusionv2`，booth 用 `remote://` 連過去。
 
-Linux + NVIDIA。單張 4090 上 1.3B 大約 512² 二十多 fps、480p 十多 fps（論文數字）。直式 512×896 未公布，顯存不夠就改 `gen.width/height`。
+Linux + NVIDIA。論文公布的約 24 fps（512²）／16 fps（480p）依 2026-12-07 靜態分析（research-advisor，論文 §5.2.2／Fig.8）是 **4 張 4090** pipeline 平行的結果，不是單卡；單卡數字未公布，以 `tools/bench_v2.py`（T-99）實測為準。寬高必須是 16 的倍數；顯存不夠就降 `gen.width/height` 或 `gen.v2_steps`（OOM 時畫面進維護並在 `gen.v2_oom_retry_s` 後重試）。
 
 ```bash
 # 獨立環境（範例）

@@ -171,6 +171,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
   1. 禁用詞表擋文字和檔名。
   2. 固定的負面提示詞壓低模型生成標誌和文字的機率。
   3. 圖片內容由人工審核。
+- StreamDiffusionV2 路徑（D-34）**沒有第 2 層**：V2 只吃 prompt，不使用 `negative_prompt`。這條路徑的品牌安全靠禁用詞、prompt 措辭（只描述「素色」球衣，不寫「no logos」這類否定詞，否定詞反而可能誘發標誌）與人工審核；V2 載入主題時會印一次提醒（T-98）。
 - 示範主題的圖片用程式繪製，不用生成模型，可以重現，也確定沒有任何第三方素材。正式美術由人工提供（PROGRESS 待人工處理）。
 
 ## D-24 鏡像與合成順序（T-41）
@@ -281,13 +282,14 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 ## D-34 StreamDiffusionV2 原型後端（T-35.b）
 人工要求先把「整段即時重畫」做起來，商用授權暫擱。因此 T-35.b 解除 BLOCKED，**僅限內部原型**，正式販售前仍要法務對 D-22 的 CausVid CC-BY-NC-SA 疑慮拍板。
 - **後端**：`avb --generator streamdiffusionv2`。逐幀進、chunk 出（V2 一次處理 `4 * num_frame_per_block` 幀）；不夠一個 chunk 時沿用上一張解碼結果。
-- **播出延遲（`gen.v2_delay_s`，預設 1 s）**：GPU 執行緒持續消化 chunk，`generate()` 只進佇列、依 `delay_s × fps` 幀再播出。畫面晚約 1 秒，換 GPU 滿載與 ZeroMQ 不被單次 DiT 卡住。`v2_delay_s = 0` 回到同步（測試／除錯）。
+- **播出（現況）**：GPU 執行緒消化 chunk，`generate()` 不阻塞，沒有播放緩衝：新解碼立即顯示，上一個 chunk 沒播完的幀丟掉。相機幀依 PTS 以 min(`v2_fps`, 實測 GPU 速率) 等間隔取樣。舊的 `gen.v2_delay_s`（秒級播放緩衝）已移除，設定檔仍有此鍵時啟動會提示刪除。可選 `gen.v2_pace`（D-36，預設關）在一個 chunk 內平均分配幀。
 - **不包相似度過濾**：跳幀會弄亂 KV cache。
 - **不進 `uv.lock`**：與 SD1.5 StreamDiffusion 的 numpy / diffusers 版本衝突。生成程序獨立安裝（`docs/CUDA_SETUP.md`）。
 - **Pose ControlNet 不送進 V2**：模型是影片 v2v，只吃鏡頭畫面和 prompt。主題切換 = `prepare(prompt)`。
 - **Restyle path（booth）**：`generator` 或 `server.generator` 為 `streamdiffusionv2`（或 `gen.restyle_path = true`）時，booth 不跑分割、不畫 ControlNet、不跑 DIS 時間穩定；進場只靠 pose。A/B 啟動時把 OMP/OpenCV/torch 執行緒上限設成 2。
 - **`theme.strength` → V2 `noise_scale`**（約 0.05–0.95）。
 - 主線產品預設仍是 `passthrough` / `streamdiffusion`。要跑 V2 必須明確選 generator。
+- **V2 與 D-29 的目標**：V2 一次處理 4 幀的 chunk，端到端延遲推算 0.45–0.8 s（尚未實測），D-29 的「延遲 p50 ≤ 150 ms」在 V2 上做不到；是否為 V2 另訂延遲目標列為待人工決定（D-36）。
 
 ## D-35 撤回 D-33；現場只走鏡頭 restyle
 D-33 的 `appearance = "character"`（`character.png` + pose ControlNet 當 pose-transfer）已撤回。現場產品是 StreamDiffusionV2 鏡頭 v2v restyle（D-34）：相機畫面進生成器，主題只提供 prompt 與 `strength`。
@@ -315,7 +317,7 @@ D-33 的 `appearance = "character"`（`character.png` + pose ControlNet 當 pose
 | mediapipe（Python 套件，1.3.0） | 推論 | Apache-2.0 | ✅（間接依賴 matplotlib、Pillow〔MIT-CMU〕、sounddevice 等皆寬鬆授權） |
 | pyzmq 27.3.0 | 生成伺服器通訊 | BSD-3-Clause（內含 libzmq 4.3.5，MPL-2.0，未修改） | ✅ |
 | StreamDiffusion（daydreamlive 分支 @4c90d9e） | 即時生成管線 | Apache-2.0 | ✅（D-18） |
-| StreamDiffusionV2（程式 + 權重） | 實驗 | 標示 Apache-2.0；Causal DiT 衍生自 CausVid（CC-BY-NC-SA 4.0） | ❓ 授權不明，暫不進 runtime（D-22） |
+| StreamDiffusionV2（程式 + 權重） | 實驗 | 標示 Apache-2.0；Causal DiT 衍生自 CausVid（CC-BY-NC-SA 4.0） | ❓ 授權不明；原型例外（D-34）：只限內部原型、需明確選 generator，正式販售前需法務拍板（D-22） |
 | torch, diffusers, transformers | 生成 | BSD / Apache-2.0 | T-31 確認 |
 | TensorRT | 加速 | NVIDIA 專屬授權（SLA） | ⚠️ 自營主機使用可；販售整機前請法務確認散布條款（D-20） |
 | 基底模型 / LoRA / ControlNet / depth / TAESD | 生成 | 見 D-06 比較表 | ❌ 待核准（T-30 草案已完成） |

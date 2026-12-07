@@ -5,7 +5,7 @@ description = "Night match. Visitor restyled into a navy kit under floodlights."
 mode = "person_on_camera"  # generated people over the real camera background
 
 [generation]
-prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain navy blue football jersey with no logos and no crest, standing in a crowded football stadium at night, floodlights, cinematic"
+prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain navy blue football jersey, soft natural light, cinematic"
 negative_prompt = "deformed hands, extra fingers, extra limbs, suit, jacket, hoodie, indoor room, office, green screen, logo, crest, text, watermark"
 strength = 0.7
 guidance_scale = 1.0

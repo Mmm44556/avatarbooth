@@ -24,8 +24,6 @@ height = 384
 transport = "shm"            # same machine: shared memory, no copies over the socket
 acceleration = "xformers"    # stay on xformers until TRT import stubs land; do not install IP-Adapter
 # StreamDiffusionV2 prototype (D-34): run_booth.py --server-generator streamdiffusionv2
-# timeout_ms = 8000
-# watchdog_s = 30
 # restyle_path = true        # auto-on if [server] generator = streamdiffusionv2
 # v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
 # v2_use_taehv = true

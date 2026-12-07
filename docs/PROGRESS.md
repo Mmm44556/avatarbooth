@@ -12,6 +12,12 @@
 
 ---
 
+## 2026-12-07  T-98 V2 主題與文件  [~]
+- 做了什麼：三個示範主題（都是 `person_on_camera`，背景用真實相機）的 prompt 只描述人物與光線：拿掉球場、人群、燈光等背景描述（生成的背景最後會被丟掉，描述背景只會逼模型大幅改寫，還可能畫出被當成人貼上的觀眾），拿掉「no logos and no crest」這類否定詞（V2 沒有負面提示詞，否定詞反而可能誘發標誌），改成「plain … jersey, soft natural light」。`negative_prompt` 保留給 SD1.5 路徑。V2 第一次載入主題時印一次提醒：negative_prompt／seed／steps／guidance_scale 不會被使用。文件：D-23 補「V2 路徑沒有負面提示詞那一層」；D-34 的播出段落改成現況（移除 `v2_delay_s` 敘述）並註明 V2 達不到 D-29 的 150 ms；授權表 V2 列改為「原型例外（D-34）」；CUDA_SETUP 的 fps 註明是論文 4×4090 數字、單卡待實測；nvidia 範本拿掉舊的 `timeout_ms = 8000`／`watchdog_s = 30` 建議。來源：總報告 M8、C11、C12、C15。
+- 量測數字：Mac 單元測試通過。新 prompt 的畫面效果 ⚠️ 尚未實測。
+- 問題與處理：主題的 `description`（UI 文字，例如「under floodlights」）沒改，屬於文案。D-29 的 ≥ 20 fps／≤ 150 ms 目標是否為 V2 另訂，列入待人工決定。
+- 下一輪注意事項：`[HUMAN][CUDA]` 目視新 prompt：人物是否還有球場光感、背景人形是否減少、分割輪廓是否變好；有需要再微調用詞。
+
 ## 2026-12-07  T-97 CPU 執行緒上限可設定  [x]
 - 做了什麼：`cpu_threads`（booth）與 `server.cpu_threads`（生成伺服器），預設都是 2，維持 D-34 的現狀；設 0 就不限制（例如 booth 單獨在一台機器）。`limit_cpu_threads` 的 torch interop 寫法簡化成固定 1。來源：總報告 M13、D9。
 - 量測數字：Mac 單元測試通過。效能影響 ⚠️ 尚未實測。
