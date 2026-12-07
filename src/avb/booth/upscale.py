@@ -37,3 +37,33 @@ class Upscaler:
             return img
         interp = cv2.INTER_AREA if w < img.shape[1] else self.interp
         return cv2.resize(img, (w, h), interpolation=interp)
+
+    def roi(
+        self, img: np.ndarray, w: int, h: int, box: tuple[int, int, int, int]
+    ) -> np.ndarray | None:
+        """Only the output pixels ``box = (x0, y0, x1, y1)`` of ``self(img, w, h)``
+        (T-90: the person layer is only needed around the people). None when upscaling
+        the whole image is the right call (downscale: area interpolation)."""
+        if w < img.shape[1] or h < img.shape[0]:
+            return None
+        if self.sharpen > 0:  # on the small source, as in __call__
+            blur = cv2.GaussianBlur(img, (0, 0), self.sigma)
+            img = cv2.addWeighted(img, 1.0 + self.sharpen, blur, -self.sharpen, 0.0)
+        return upscale_roi(img, w, h, box, self.interp)
+
+
+def upscale_roi(
+    img: np.ndarray, w: int, h: int, box: tuple[int, int, int, int], interp: int
+) -> np.ndarray:
+    """``cv2.resize(img, (w, h))[y0:y1, x0:x1]`` without computing the rest: the same
+    pixel-center mapping as resize, as an affine warp of the box only."""
+    x0, y0, x1, y1 = box
+    sx, sy = img.shape[1] / w, img.shape[0] / h  # output -> source
+    m = np.array([[sx, 0.0, (x0 + 0.5) * sx - 0.5], [0.0, sy, (y0 + 0.5) * sy - 0.5]], np.float64)
+    return cv2.warpAffine(
+        img,
+        m,
+        (x1 - x0, y1 - y0),
+        flags=interp | cv2.WARP_INVERSE_MAP,
+        borderMode=cv2.BORDER_REPLICATE,
+    )

@@ -234,3 +234,43 @@ def test_person_on_camera_keeps_the_real_background() -> None:
     assert out[OH // 2, OW // 2].min() > 200  # person: generated
     with pytest.raises(ValueError, match="camera"):
         c.compose(gen, mask)
+
+
+def test_roi_upscale_matches_full_upscale_then_crop() -> None:
+    """T-90: the person layer computed only around the people equals the full upscale."""
+    from avb.booth.upscale import Upscaler, upscale_roi
+
+    rng = np.random.default_rng(1)
+    img = rng.integers(0, 255, (96, 54, 3), np.uint8)
+    up = Upscaler()
+    full = up(img, 540, 960)
+    box = (101, 233, 377, 801)
+    roi = up.roi(img, 540, 960, box)
+    assert roi is not None and roi.shape == (568, 276, 3)
+    diff = np.abs(roi.astype(int) - full[233:801, 101:377].astype(int))
+    assert diff.max() <= 2 and diff.mean() < 0.1
+    a = rng.random((96, 54)).astype(np.float32)
+    fa = cv2.resize(a, (540, 960), interpolation=cv2.INTER_LINEAR)
+    ra = upscale_roi(a, 540, 960, box, cv2.INTER_LINEAR)
+    assert np.abs(ra - fa[233:801, 101:377]).max() < 1e-3
+    assert up.roi(img, 27, 48, box) is None  # downscale: whole-image area resize
+
+
+def test_person_on_camera_background_is_cached_and_not_sharpened() -> None:
+    from avb.booth.upscale import Upscaler
+
+    theme = _theme("person_on_camera", feather=0)
+    c = Compositor(OW, OH, mirror=True, upscale=Upscaler())
+    c.set_theme(theme)
+    gh, gw = OH // 4, OW // 4
+    rng = np.random.default_rng(2)
+    plate = rng.integers(0, 255, (gh, gw, 3), np.uint8)  # noisy: sharpening would show
+    gen = np.full((gh, gw, 3), 250, np.uint8)
+    mask = np.zeros((gh, gw), np.float32)
+    mask[gh // 4 : gh // 2, gw // 3 : 2 * gw // 3] = 1.0
+    out1 = c.compose(gen, mask, camera=plate)
+    bg1 = c._bg
+    out2 = c.compose(gen, mask, camera=plate)
+    assert c._bg is bg1 and np.array_equal(out1, out2)  # same plate: not recomputed
+    plain = cv2.resize(cv2.flip(plate, 1), (OW, OH), interpolation=cv2.INTER_CUBIC)
+    assert np.array_equal(out1[OH - 10 :, :], plain[OH - 10 :, :])  # no unsharp mask

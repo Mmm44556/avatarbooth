@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 
 from avb.booth.theme import Theme
+from avb.booth.upscale import upscale_roi
 from avb.gen.passthrough import grade
 
 Upscaler = Callable[[np.ndarray, int, int], np.ndarray]
@@ -127,6 +128,10 @@ class Compositor:
         self._overlay_a: np.ndarray | None = None
         self._overlay_rows: list[tuple[int, int]] = []
         self._empty: np.ndarray | None = None
+        # person_on_camera: the flipped, resized background of the last camera image it
+        # was made from (the empty-scene plate stays the same object for many frames)
+        self._bg_src: np.ndarray | None = None
+        self._bg: np.ndarray | None = None
 
     def set_theme(self, theme: Theme) -> None:
         """Cache the theme's assets at output resolution (once per theme switch)."""
@@ -224,9 +229,7 @@ class Compositor:
             if self.theme.mode == "person_on_camera":
                 if camera is None:
                     raise ValueError("person_on_camera needs the camera image")
-                cam = cv2.flip(camera, 1) if self.mirror else camera
-                out = self.upscale(cam, w, h)
-                out = out.copy() if out is cam else out
+                out = self._camera_background(camera).copy()
             else:
                 out = self._plate.copy()  # type: ignore[union-attr]
             box = bbox(alpha)
@@ -238,11 +241,12 @@ class Compositor:
                     min(w, int(np.ceil(box[2] * sx)) + 1),
                     min(h, int(np.ceil(box[3] * sy)) + 1),
                 )
-                person = self.upscale(img, w, h)
-                a = cv2.resize(alpha, (w, h), interpolation=cv2.INTER_LINEAR)
-                out[y0:y1, x0:x1] = blend_over(
-                    out[y0:y1, x0:x1], person[y0:y1, x0:x1], a[y0:y1, x0:x1]
-                )
+                roi = getattr(self.upscale, "roi", None)
+                person = roi(img, w, h, (x0, y0, x1, y1)) if callable(roi) else None
+                if person is None:
+                    person = self.upscale(img, w, h)[y0:y1, x0:x1]
+                a = upscale_roi(alpha, w, h, (x0, y0, x1, y1), cv2.INTER_LINEAR)
+                out[y0:y1, x0:x1] = blend_over(out[y0:y1, x0:x1], person, a)
         if self._overlay_rgb is not None:
             for y0, y1 in self._overlay_rows:
                 out[y0:y1] = blend_over(
@@ -251,3 +255,14 @@ class Compositor:
                     self._overlay_a[y0:y1],  # type: ignore[index]
                 )
         return out
+
+    def _camera_background(self, camera: np.ndarray) -> np.ndarray:
+        """Mirrored camera at output size. A plain resize: sharpening is for generated
+        images and only amplifies sensor noise here (T-90). Cached per source image."""
+        if camera is not self._bg_src or self._bg is None:
+            cam = cv2.flip(camera, 1) if self.mirror else camera
+            w, h = self.out_w, self.out_h
+            interp = cv2.INTER_AREA if w < cam.shape[1] else cv2.INTER_CUBIC
+            self._bg = cv2.resize(cam, (w, h), interpolation=interp)
+            self._bg_src = camera
+        return self._bg
