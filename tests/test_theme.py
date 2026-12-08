@@ -57,7 +57,7 @@ def test_demo_themes_are_valid() -> None:
     assert ember.params.controlnets == ()
     nebula = lib.get("nebula_comets")
     assert nebula.mode == "full_frame"
-    assert nebula.params.strength == 0.7
+    assert nebula.params.strength == 0.8
     assert lib.next_id("nebula_comets") == "ember_foxes"  # wraps around
     assert lib.next_id("jade_tide", -1) == "ember_foxes"
 
@@ -162,7 +162,7 @@ def test_hot_reload(tmp_path: Path) -> None:
     assert lib.poll() == []
     v0 = lib.get("jade_tide").params.params_version
     f = root / "jade_tide" / "theme.toml"
-    f.write_text(f.read_text().replace("strength = 0.7", "strength = 0.6"))
+    f.write_text(f.read_text().replace("strength = 0.8", "strength = 0.6"))
     assert lib.poll() == ["jade_tide"]
     t = lib.get("jade_tide")
     assert t.params.strength == 0.6 and t.params.params_version == v0 + 1

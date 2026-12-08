@@ -58,7 +58,7 @@ class V2BackendConfig:
     mode: str = "single"  # "single" | "single-wo"
     steps: int = 2
     seed: int = 42
-    use_taehv: bool = True
+    use_taehv: bool = False
     fps: int = 16
     stall_s: float = 3.0  # chunks fed but no output this long -> GenerationError + reset
     # V2 keeps the first frames after prepare() as permanent attention sinks: once the
@@ -233,10 +233,11 @@ class StreamDiffusionV2Generator:
     def _apply_theme(self, theme: ThemeParams) -> None:
         assert self._pipe is not None
         self._warn_ignored(theme)
+        self._pipe.prepare(theme.prompt)
+        # after prepare: upstream may reset noise_scale to the pipeline default (0.8)
         set_noise = getattr(self._pipe, "set_noise_scale", None)
         if callable(set_noise):
             set_noise(theme.strength)
-        self._pipe.prepare(theme.prompt)
 
     def _reset_locked(self, keep_last: bool = False) -> None:
         """Drop buffered frames (caller holds the lock); the GPU thread re-prepares.
@@ -641,6 +642,14 @@ def _default_pipeline_factory(cfg: V2BackendConfig) -> V2Pipeline:
     return _LiveV2(inner, VideoChunk)
 
 
+def live_chunk_span(first: bool, n_frames: int) -> tuple[int, int]:
+    """Official encode_chunk indices: first chunk is ``(0, T)``; later chunks look up
+    motion on ``cat(prev_last, chunk)`` so ``(1, 1+T)``."""
+    if first:
+        return 0, int(n_frames)
+    return 1, 1 + int(n_frames)
+
+
 class _LiveV2:
     """Turn the staged V2 API into one ``process_chunk`` call per buffer fill."""
 
@@ -654,9 +663,11 @@ class _LiveV2:
         self._noise = float(inner.noise_scale)
         self._init_noise = self._noise
         self._current_end = 0
+        self._last_x = None  # last uploaded frame; official motion lookup cats this in front
 
     def set_noise_scale(self, strength: float) -> None:
         self.inner.noise_scale = float(np.clip(strength, 0.05, 0.95))
+        self._noise = self._init_noise = self.inner.noise_scale
 
     def prepare(self, prompt: str) -> None:
         import torch
@@ -667,6 +678,7 @@ class _LiveV2:
         self._noise = float(self.inner.noise_scale)
         self._init_noise = self._noise
         self._current_end = 0
+        self._last_x = None
 
     def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
         import torch
@@ -696,20 +708,28 @@ class _LiveV2:
         else:
             current_start = self._current_end
             current_end = self._current_end  # denoise_chunk advances internally after the first
-        # start_idx stays 0 so encode_chunk does not look up a full-video noise schedule
+        # Official streaming: first chunk start_idx=0 (fixed noise). Later chunks pass
+        # cat(previous last frame, this chunk) so encode_chunk can run
+        # compute_noise_scale_and_step (motion lowers noise; current_step = 1000*scale-100).
+        start_idx, end_idx = live_chunk_span(self._first, t)
+        if start_idx == 0 or self._last_x is None:
+            motion = x
+        else:
+            motion = torch.cat([self._last_x, x], dim=2)
         chunk = self._chunk_cls(
             frames=x,
-            start_idx=0,
-            end_idx=t,
+            start_idx=start_idx,
+            end_idx=end_idx,
             current_start=current_start,
             current_end=current_end,
         )
         encoded = self.inner.encode_chunk(
-            x,
+            motion,
             chunk,
             previous_noise_scale=self._noise,
             initial_noise_scale=self._init_noise,
         )
+        self._last_x = x[:, :, -1:].contiguous()
         self._noise = encoded.noise_scale
         denoised = self.inner.denoise_chunk(encoded)
         self._first = False

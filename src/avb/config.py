@@ -124,7 +124,7 @@ class GenConfig:
     # StreamDiffusionV2 (T-35.b, prototype, D-34). Relative paths are under models_dir.
     v2_checkpoint: str = "streamdiffusionv2/wan_causal_dmd_v2v"
     v2_mode: str = "single"  # "single" | "single-wo"
-    v2_use_taehv: bool = True
+    v2_use_taehv: bool = False  # official default; true is faster and softer (tiny VAE)
     v2_steps: int = 2
     v2_fps: int = 16  # model frame rate (passed to the V2 pipeline)
     v2_stall_s: float = 3.0  # chunks fed but no output this long -> error + stream reset
@@ -292,7 +292,8 @@ class AppConfig:
             if getattr(self.gen, name) <= 0 or getattr(self.gen, name) % 8:
                 raise ConfigError(f"gen.{name} must be a positive multiple of 8")
         cw, ch = self.content_size()
-        if abs((self.gen.width / self.gen.height) / (cw / ch) - 1.0) > 0.02:
+        # 3 %: official V2 832×480 vs a 16:9 screen is 2.5 %; stretching that far is fine
+        if abs((self.gen.width / self.gen.height) / (cw / ch) - 1.0) > 0.03:
             raise ConfigError(
                 f"gen.width/height ({self.gen.width}x{self.gen.height}) must have the aspect "
                 f"of the output content ({cw}x{ch}), or the picture is distorted; e.g. "

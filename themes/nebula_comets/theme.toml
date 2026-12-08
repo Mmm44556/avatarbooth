@@ -7,7 +7,7 @@ mode = "full_frame"  # whole generated frame, so V2 temporal continuity stays vi
 [generation]
 prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain navy blue football jersey, soft natural light, cinematic"
 negative_prompt = "deformed hands, extra fingers, extra limbs, suit, jacket, hoodie, indoor room, office, green screen, logo, crest, text, watermark"
-strength = 0.7
+strength = 0.8  # official V2 noise_scale (timestep 700)
 guidance_scale = 1.0
 seed = 42
 steps = 2

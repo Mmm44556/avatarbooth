@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-08  T-35.b 對齊官方 V2 設定（不貼臉）  [~]
+- 做了什麼：撤回上一版「臉貼鏡頭、身體才生成」。示範主題維持 `full_frame`。接上官方 `encode_chunk` 的動作雜訊：第一個 chunk `start_idx=0`，之後把上一幀接到前面、`start_idx=1`。主題 strength 改 0.8（官方 noise_scale，對應 timestep 700）。nvidia 範本改 832×480、`v2_use_taehv = false`、`v2_steps = 2`、`v2_fps = 16`、`v2_pace = true`。`prepare` 之後再設 noise，避免被上游重設。
+- 量測數字：Mac 單元測試。現場 832×480 + 完整 VAE 的 fps 待 NVIDIA 目視。
+- 下一輪注意事項：Windows `config.toml` 若仍是 672×384 或 `v2_use_taehv = true`，要改成範本的值再重開。TAEHV 關掉後可能比較慢；顯存不夠先改回 `v2_use_taehv = true`，不要改回 672×384。
+
 ## 2026-12-08  T-35.b V2 對齊官方連續播出  [~]
 - 做了什麼：`gen.v2_pace` 預設改 `true`（一個 chunk 的幀按順序播完）。`gen.v2_refresh_changed` 預設改 `0`（轉頭不再把 KV cache 清掉）。三個示範主題改 `full_frame`，畫面上是整張生成圖，用來對照官方範例。`person_on_camera` 仍可用，把 `theme.toml` 的 `mode` 改回去即可。
 - 量測數字：Mac 單元測試。現場連續感待 NVIDIA 主機目視。

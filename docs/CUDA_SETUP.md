@@ -120,7 +120,7 @@ timeout_ms = 8000
 watchdog_s = 30
 v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
 v2_mode = "single"
-v2_use_taehv = true
+v2_use_taehv = false          # official default; true = tiny VAE, faster and softer
 v2_steps = 2
 v2_fps = 16               # model fps
 v2_stall_s = 3.0          # fed but no output this long -> error + stream reset

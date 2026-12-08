@@ -181,7 +181,7 @@ background_landscape.png / overlay_landscape.png  # 選用：橫式輸出（disp
 - 生成外觀：一律鏡頭 restyle（D-35）。img2img 起點是鏡頭畫面；主題只提供 prompt 與 strength。`generation.appearance = "character"` 已撤回，載入時會失敗。
 - 遮罩羽化、邊緣光（rim light）調整、整體調色（LUT 或簡單曲線），讓人和背景融合。
 - `overlay.png` 最後疊上。橫式輸出優先用 `*_landscape.png`；沒有就把直式素材 cover 裁切（邊框會被裁掉）。
-- 生成解析度與 `display` 要同方向（例：16:9 螢幕用 gen 672×384、display 1920×1080；9:16 LED 用 384×672、1080×1920），否則視窗會加黑邊或裁掉大半。
+- 生成解析度與 `display` 要同方向（例：16:9 螢幕用官方 V2 的 gen 832×480、display 1920×1080；9:16 LED 用 480×832、1080×1920），否則視窗會加黑邊或裁掉大半。寬高比容差 3%（832×480 對 16:9 差 2.5%）。
 - 負面提示詞預設包含避免文字與標誌的詞（logo、text、watermark、brand 等），減少生成出看起來像真實品牌的標誌。
 
 ### 4.10 拍照（`booth/photo.py`）

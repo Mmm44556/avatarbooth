@@ -13,7 +13,11 @@ from avb.core.types import GenRequest
 from avb.gen.base import GenerationError, GenerationOOM, ThemeParams
 from avb.gen.factory import create_generator
 from avb.gen.similarity import SimilarityFilteredGenerator
-from avb.gen.streamdiffusion_v2 import StreamDiffusionV2Generator, V2BackendConfig
+from avb.gen.streamdiffusion_v2 import (
+    StreamDiffusionV2Generator,
+    V2BackendConfig,
+    live_chunk_span,
+)
 
 
 class FakePipeline:
@@ -96,6 +100,12 @@ def test_generate_never_waits_for_a_chunk() -> None:
         assert time.perf_counter() - t0 < 0.2
     finally:
         g.close()
+
+
+def test_later_chunks_use_the_official_motion_index() -> None:
+    """First chunk start_idx=0 (no motion lookup). Later chunks index cat(prev, chunk)."""
+    assert live_chunk_span(True, 5) == (0, 5)
+    assert live_chunk_span(False, 4) == (1, 5)
 
 
 def test_later_chunks_are_contiguous_chunk_size() -> None:

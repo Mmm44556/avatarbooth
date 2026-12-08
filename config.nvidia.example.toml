@@ -19,20 +19,20 @@ infer_max_side = 640
 num_poses = 1
 
 [gen]
-width = 672                  # landscape, same aspect as [display]; portrait LED: 384 x 672
-height = 384
+width = 832                  # official V2 training size (landscape). Portrait LED: 480 x 832
+height = 480
 transport = "shm"            # same machine: shared memory, no copies over the socket
 acceleration = "xformers"    # stay on xformers until TRT import stubs land; do not install IP-Adapter
 # StreamDiffusionV2 prototype (D-34): run_booth.py --server-generator streamdiffusionv2
 # restyle_path = true        # auto-on if [server] generator = streamdiffusionv2
 # v2_checkpoint = "streamdiffusionv2/wan_causal_dmd_v2v"
-# v2_use_taehv = true
-# v2_steps = 2
-# v2_fps = 16              # model fps
-# v2_refresh_changed = 0    # 0 = never re-prepare mid-visit (a head turn is not a new scene)
+v2_use_taehv = false         # official default (full VAE). true = faster, softer
+v2_steps = 2
+v2_fps = 16                  # model fps
+v2_refresh_changed = 0       # 0 = never re-prepare mid-visit (a head turn is not a new scene)
 # v2_stall_s = 3.0         # no output this long although fed -> error + stream reset
 # v2_oom_retry_s = 30.0    # out of GPU memory: maintenance screen, retry after this long
-# v2_pace = true           # play each chunk in order (false: pop the newest frame, drop the rest)
+v2_pace = true               # play each chunk in order (false: pop the newest frame, drop the rest)
 
 [display]
 width = 1920                 # content; match the screen's aspect or the window letterboxes.
