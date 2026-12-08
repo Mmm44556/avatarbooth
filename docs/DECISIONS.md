@@ -287,8 +287,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 - **不進 `uv.lock`**：與 SD1.5 StreamDiffusion 的 numpy / diffusers 版本衝突。生成程序獨立安裝（`docs/CUDA_SETUP.md`）。
 - **Pose ControlNet 不送進 V2**：模型是影片 v2v，只吃鏡頭畫面和 prompt。主題切換 = `prepare(prompt)`。
 - **Restyle path（booth）**：`generator` 或 `server.generator` 為 `streamdiffusionv2`（或 `gen.restyle_path = true`）時，booth 不跑分割、不畫 ControlNet、不跑 DIS 時間穩定；進場只靠 pose。A/B 啟動時把 OMP/OpenCV/torch 執行緒上限設成 2。
-- **`theme.strength` → V2 `noise_scale`**（約 0.05–0.95）。chunk 之間依動作再調：人不動維持主題強度，動作大就降低（官方 `compute_noise_scale_and_step` 的式子，只作用在身體）。臉和頭髮的 latent 不加雜訊，解碼後那一塊貼回鏡頭。人幾乎不動時重用上一批雜訊。權重不變。
-- **示範主題**：`person_on_camera`。生成的是身體（球衣），臉、頭髮、背景是鏡頭。
+- **`theme.strength` → V2 `noise_scale`**（約 0.05–0.95）。
 - 主線產品預設仍是 `passthrough` / `streamdiffusion`。要跑 V2 必須明確選 generator。
 - **V2 與 D-29 的目標**：V2 一次處理 4 幀的 chunk，端到端延遲推算 0.45–0.8 s（尚未實測），D-29 的「延遲 p50 ≤ 150 ms」在 V2 上做不到；是否為 V2 另訂延遲目標列為待人工決定（D-36）。
 

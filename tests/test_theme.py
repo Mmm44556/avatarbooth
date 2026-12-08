@@ -52,11 +52,11 @@ def test_demo_themes_are_valid() -> None:
         assert t.preview is not None
         assert [c.kind for c in t.params.controlnets] == list(t.controls)
     ember = lib.get("ember_foxes")
-    assert ember.mode == "person_on_camera"
+    assert ember.mode == "full_frame"
     assert ember.controls == ()
     assert ember.params.controlnets == ()
     nebula = lib.get("nebula_comets")
-    assert nebula.mode == "person_on_camera"
+    assert nebula.mode == "full_frame"
     assert nebula.params.strength == 0.7
     assert lib.next_id("nebula_comets") == "ember_foxes"  # wraps around
     assert lib.next_id("jade_tide", -1) == "ember_foxes"

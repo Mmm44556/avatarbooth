@@ -231,42 +231,12 @@ class LandmarkSmoother:
 # --------------------------------------------------------------------- conditioner
 
 
-# Pose landmarks that outline the head. Hair sits above them; the ellipse is shifted up.
-_HEAD = (0, 2, 5, 7, 8, 9, 10)
-
-
-def head_keep_mask(persons: list[Person], box: CropBox, gen_w: int, gen_h: int) -> np.ndarray:
-    """(h, w) float32, 1 on the face and hair. Those pixels stay the camera: the body is
-    what the generator is allowed to repaint."""
-    keep = np.zeros((gen_h, gen_w), np.float32)
-    yy, xx = np.ogrid[:gen_h, :gen_w]
-    for p in persons:
-        if p.missed_frames:
-            continue
-        xy = box.to_gen(p.landmarks_xy, gen_w)
-        pts = [xy[i] for i in _HEAD if p.visibility[i] >= 0.5]
-        if len(pts) < 2:
-            continue
-        stack = np.stack(pts)
-        center = stack.mean(axis=0)
-        span = np.ptp(stack, axis=0)
-        rx = max(float(span[0]) * 0.9, 4.0)
-        ry = max(float(span[1]) * 1.35, 4.0)
-        cx, cy = float(center[0]), float(center[1]) - 0.45 * ry
-        ell = ((xx - cx) / (rx * 1.15)) ** 2 + ((yy - cy) / (ry * 1.35)) ** 2 <= 1.0
-        keep[ell] = 1.0
-    if keep.max() > 0:
-        keep = cv2.GaussianBlur(keep, (0, 0), 1.2)
-    return keep
-
-
 @dataclass
 class Conditioned:
     image: np.ndarray  # (h, w, 3) uint8 RGB at generation resolution
     control: dict[str, np.ndarray]
     crop: CropBox
     mask: np.ndarray  # (h, w) float32 person mask at generation resolution
-    keep: np.ndarray | None = None  # (h, w) float32, 1 = face and hair stay the camera
 
 
 class Conditioner:
@@ -313,7 +283,6 @@ class Conditioner:
 
         image = crop_resize(rgb, box, self.gen_w, self.gen_h)
         mask = crop_resize(vision.person_mask.astype(np.float32), box, self.gen_w, self.gen_h)
-        keep = head_keep_mask(vision.persons, box, self.gen_w, self.gen_h)
         control: dict[str, np.ndarray] = {}
         if "pose" in self.controls:
             smoothed = self.landmarks(live)
@@ -327,4 +296,4 @@ class Conditioner:
             assert self.depth is not None
             d = self.depth.estimate(image)
             control["depth"] = cv2.cvtColor(d, cv2.COLOR_GRAY2RGB)
-        return Conditioned(image, control, box, mask, keep)
+        return Conditioned(image, control, box, mask)
