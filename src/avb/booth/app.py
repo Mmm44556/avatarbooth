@@ -354,11 +354,16 @@ class BoothApp:
 
     def _generate(self, cond: Conditioned, fid: int, ts: int) -> tuple[np.ndarray | None, dict]:
         assert self.theme is not None
+        control = dict(cond.control)
+        if cond.keep is not None and float(cond.keep.max()) > 0.0:
+            # one channel repeated so the existing image transport can carry it
+            level = (np.clip(cond.keep, 0.0, 1.0) * 255.0).astype(np.uint8)
+            control["keep"] = np.repeat(level[..., None], 3, axis=2)
         req = GenRequest(
             fid,
             ts,
             cond.image,
-            cond.control,
+            control,
             self.theme.id,
             self.theme.params.params_version,
         )
@@ -475,7 +480,7 @@ class BoothApp:
         stable = self.stabilizer(image, cond.image)
         t1 = self.clock()
         mask, camera = self._cutout(stable, cond, blocked=image is cond.image)
-        out = self.compositor.compose(stable, mask, camera=camera)
+        out = self.compositor.compose(stable, mask, camera=camera, keep=cond.keep)
         self._t_temporal, self._t_compose = (t1 - t0) * 1000, (self.clock() - t1) * 1000
         return out
 

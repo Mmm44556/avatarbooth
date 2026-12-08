@@ -332,9 +332,9 @@ def test_mask_and_background_come_from_the_generated_frame(
 
     cond_spy = CondSpy(app.conditioner)
 
-    def compose_spy(gen, mask, camera=None):
+    def compose_spy(gen, mask, camera=None, keep=None):
         used.append((mask, camera))
-        return real_compose(gen, mask, camera=camera)
+        return real_compose(gen, mask, camera=camera, keep=keep)
 
     app.conditioner = cond_spy  # type: ignore[assignment]
     app.compositor.compose = compose_spy  # type: ignore[method-assign]
@@ -368,7 +368,7 @@ def test_cutout_uses_generated_outline_on_the_live_camera(
 
     app, _log = _app(tmp_path, synthetic_dir, "enter_exit", **{"conditioning.follow_people": "off"})
     assert app.theme is not None
-    app.theme.mode = "person_on_camera"  # demo themes are full_frame; this checks the cutout
+    app.theme.mode = "person_on_camera"
     app.compositor.set_theme(app.theme)
     seg = GenSeg()
     app.gen_segmenter = seg
@@ -386,9 +386,9 @@ def test_cutout_uses_generated_outline_on_the_live_camera(
             conds.append(c)
             return c
 
-    def spy(gen, mask, camera=None):
+    def spy(gen, mask, camera=None, keep=None):
         used.append((mask, camera))
-        return real(gen, mask, camera=camera)
+        return real(gen, mask, camera=camera, keep=keep)
 
     app.conditioner = CondSpy()  # type: ignore[assignment]
     app.compositor.compose = spy  # type: ignore[method-assign]

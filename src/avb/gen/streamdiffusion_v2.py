@@ -28,6 +28,13 @@ import numpy as np
 
 from avb.core.types import GenRequest, GenResult
 from avb.gen.base import GenerationError, GenerationOOM, ThemeParams, is_oom
+from avb.gen.v2_schedule import (
+    STILL_MOTION,
+    adaptive_noise,
+    bridge_overflow,
+    frame_motion,
+    level_exposure,
+)
 
 REPORT_S = 5.0  # console stats line from the GPU thread
 WARMUP_CHUNKS = 3  # first chunk (1 + chunk_size frames) and the steady-state shape
@@ -114,6 +121,43 @@ def _free_cuda_cache() -> None:
         pass
 
 
+def _keep_of(req: Any, w: int, h: int) -> np.ndarray | None:
+    """Face/hair mask from ``control['keep']``, resized to the generation frame."""
+    control = getattr(req, "control", None) or {}
+    img = control.get("keep")
+    if img is None:
+        return None
+    ch = img[..., 0].astype(np.float32) * (1.0 / 255.0)
+    if ch.shape[:2] != (h, w):
+        ch = cv2.resize(ch, (w, h), interpolation=cv2.INTER_LINEAR)
+    return ch
+
+
+def _stack_keep(items: list[np.ndarray | None], h: int, w: int) -> np.ndarray | None:
+    if not items or all(k is None for k in items):
+        return None
+    out = np.zeros((len(items), h, w), np.float32)
+    for i, k in enumerate(items):
+        if k is None:
+            continue
+        if k.shape[:2] != (h, w):
+            k = cv2.resize(k, (w, h), interpolation=cv2.INTER_LINEAR)
+        out[i] = k
+    return out
+
+
+def _protect_keep(torch: Any, noisy: Any, latents: Any, keep: np.ndarray) -> Any:
+    """Where ``keep`` is 1, the latent is the camera (noise scale 0)."""
+    if keep.ndim != 3 or keep.shape[0] != latents.shape[1]:
+        return noisy
+    k = torch.from_numpy(np.ascontiguousarray(keep)).to(device=latents.device, dtype=latents.dtype)
+    k = torch.nn.functional.interpolate(
+        k.unsqueeze(1), size=latents.shape[-2:], mode="bilinear", align_corners=False
+    )
+    k = k.unsqueeze(0)  # (1, T, 1, h, w), broadcasts over channels
+    return noisy * (1.0 - k) + latents * k
+
+
 def _resize(img: np.ndarray, w: int, h: int) -> np.ndarray:
     if img.shape[1] == w and img.shape[0] == h:
         return img
@@ -171,6 +215,8 @@ class StreamDiffusionV2Generator:
         # camera frames waiting for a chunk, with their request frame ids
         self._buf: list[np.ndarray] = []
         self._buf_ids: list[int] = []
+        self._buf_keep: list[np.ndarray | None] = []  # face/hair mask per buffered frame
+        self._exposure_ref: float | None = None
         # frame ids of chunks fed but not decoded yet ("single" mode lags a few chunks)
         self._pending_ids: deque[list[int]] = deque()
         self._out: deque[tuple[int, np.ndarray]] = deque()  # (source frame id, decode)
@@ -244,6 +290,8 @@ class StreamDiffusionV2Generator:
         self._epoch += 1
         self._buf.clear()
         self._buf_ids.clear()
+        self._buf_keep.clear()
+        self._exposure_ref = None
         self._pending_ids.clear()
         self._out.clear()
         if not keep_last:
@@ -296,10 +344,12 @@ class StreamDiffusionV2Generator:
             if frame_in is not None:
                 self._buf.append(frame_in)
                 self._buf_ids.append(req.frame_id)
-                extra = len(self._buf) - 2 * (self._chunk_size() + 1)
-                if extra > 0:  # GPU fell behind the grid: keep only recent frames
-                    del self._buf[:extra]
-                    del self._buf_ids[:extra]
+                self._buf_keep.append(_keep_of(req, self.cfg.width, self.cfg.height))
+                cap = 2 * (self._chunk_size() + 1)
+                self._buf, self._buf_ids, self._buf_keep, extra = bridge_overflow(
+                    self._buf, self._buf_ids, self._buf_keep, cap
+                )
+                if extra:
                     self.stats["dropped_in"] += extra
                 if len(self._buf) >= self._need():
                     self._wake.set()
@@ -394,6 +444,8 @@ class StreamDiffusionV2Generator:
 
     def _step(self) -> None:
         chunk: np.ndarray | None = None
+        keep: np.ndarray | None = None
+        epoch = self._epoch
         if time.monotonic() < self._oom_until:
             self._stop.wait(0.05)
             return
@@ -403,9 +455,11 @@ class StreamDiffusionV2Generator:
             need = self._need()
             if pending is None and len(self._buf) >= need:
                 chunk = np.stack(self._buf[:need], axis=0)  # contiguous, oldest first
+                keep = _stack_keep(self._buf_keep[:need], chunk.shape[1], chunk.shape[2])
                 del self._buf[:need]
                 self._pending_ids.append(self._buf_ids[:need])
                 del self._buf_ids[:need]
+                del self._buf_keep[:need]
                 epoch = self._epoch
                 self.stats["chunks_in"] += 1
                 self._fed_since_out += 1
@@ -433,12 +487,16 @@ class StreamDiffusionV2Generator:
         if chunk is None:
             self._wake.wait(0.05)  # woken by generate() / load_theme(); was a 3 ms poll
             return
-        self._decode(chunk, epoch)
+        self._decode(chunk, epoch, keep)
 
-    def _decode(self, chunk: np.ndarray, epoch: int) -> None:
+    def _decode(self, chunk: np.ndarray, epoch: int, keep: np.ndarray | None = None) -> None:
         assert self._pipe is not None
         t0 = time.perf_counter()
+        chunk, self._exposure_ref = level_exposure(chunk, self._exposure_ref)
         try:
+            setter = getattr(self._pipe, "set_keep", None)
+            if callable(setter):
+                setter(keep)
             decoded = self._pipe.process_chunk(chunk)
             video = None if decoded is None else _to_uint8_video(np.asarray(decoded))
         except Exception as e:  # keep serving; the stall watch escalates if it persists
@@ -541,6 +599,7 @@ class StreamDiffusionV2Generator:
                 if not done and len(self._buf) < self._need():
                     self._buf.append(dummy)  # bypasses the PTS grid
                     self._buf_ids.append(-1)
+                    self._buf_keep.append(None)
                     self._wake.set()
             time.sleep(0.01)
         with self._lock:
@@ -654,9 +713,15 @@ class _LiveV2:
         self._noise = float(inner.noise_scale)
         self._init_noise = self._noise
         self._current_end = 0
+        self._held_noise = None
+        self._keep: np.ndarray | None = None
 
     def set_noise_scale(self, strength: float) -> None:
         self.inner.noise_scale = float(np.clip(strength, 0.05, 0.95))
+
+    def set_keep(self, keep: np.ndarray | None) -> None:
+        """(T, H, W) float 0..1, 1 = face and hair stay the camera latent."""
+        self._keep = keep
 
     def prepare(self, prompt: str) -> None:
         import torch
@@ -667,6 +732,7 @@ class _LiveV2:
         self._noise = float(self.inner.noise_scale)
         self._init_noise = self._noise
         self._current_end = 0
+        self._held_noise = None
 
     def process_chunk(self, frames: np.ndarray) -> np.ndarray | None:
         import torch
@@ -696,7 +762,8 @@ class _LiveV2:
         else:
             current_start = self._current_end
             current_end = self._current_end  # denoise_chunk advances internally after the first
-        # start_idx stays 0 so encode_chunk does not look up a full-video noise schedule
+        # start_idx stays 0: the full-video lookup needs the whole clip. Motion scale,
+        # noise reuse and the face mask are applied in ``_encode_guarded`` instead.
         chunk = self._chunk_cls(
             frames=x,
             start_idx=0,
@@ -704,12 +771,15 @@ class _LiveV2:
             current_start=current_start,
             current_end=current_end,
         )
-        encoded = self.inner.encode_chunk(
-            x,
-            chunk,
-            previous_noise_scale=self._noise,
-            initial_noise_scale=self._init_noise,
-        )
+        try:
+            encoded = self._encode_guarded(torch, x, frames, current_start, current_end)
+        except Exception:  # noqa: BLE001 - unknown upstream layout: the stock encode still runs
+            encoded = self.inner.encode_chunk(
+                x,
+                chunk,
+                previous_noise_scale=self._noise,
+                initial_noise_scale=self._init_noise,
+            )
         self._noise = encoded.noise_scale
         denoised = self.inner.denoise_chunk(encoded)
         self._first = False
@@ -721,6 +791,44 @@ class _LiveV2:
         if arr.ndim == 3:
             arr = arr[None]
         return _to_uint8_video(arr)
+
+    def _encode_guarded(
+        self, torch: Any, x: Any, frames: np.ndarray, current_start: int, current_end: int
+    ) -> Any:
+        """Motion-scaled noise, reused while the person is still, and no noise on the face.
+
+        Falls back to ``encode_chunk`` if this upstream layout is not what we expect.
+        """
+        from streamdiffusionv2.pipeline import EncodedChunk
+
+        motion = frame_motion(frames)
+        scale = (
+            self._init_noise
+            if self._first
+            else adaptive_noise(motion, self._init_noise, self._noise)
+        )
+        latents = self.inner.pipeline_manager._timed_stream_encode(x)
+        latents = latents.transpose(2, 1).contiguous().to(dtype=torch.bfloat16)
+        reuse = (
+            not self._first
+            and motion < STILL_MOTION
+            and self._held_noise is not None
+            and tuple(self._held_noise.shape) == tuple(latents.shape)
+        )
+        noise = self._held_noise if reuse else torch.randn_like(latents)
+        self._held_noise = noise
+        level = torch.as_tensor(scale, device=latents.device, dtype=latents.dtype)
+        noisy = noise * level + latents * (1.0 - level)
+        if self._keep is not None:
+            noisy = _protect_keep(torch, noisy, latents, self._keep)
+        step = None if self._first else int(1000.0 * scale) - 100
+        return EncodedChunk(
+            noisy_latents=noisy,
+            current_start=current_start,
+            current_end=current_end,
+            noise_scale=float(scale),
+            current_step=step,
+        )
 
     def close(self) -> None:
         close = getattr(self.inner, "close", None)

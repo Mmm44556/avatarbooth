@@ -102,12 +102,17 @@ def test_later_chunks_are_contiguous_chunk_size() -> None:
     g, pipe = _gen(FakePipeline(chunk_size=2))
     try:
         for i in range(7):
-            g.generate(_req(np.full((8, 8, 3), i * 10, np.uint8), i))
+            # two pixels carry the frame id and cancel, so the mean (and exposure
+            # leveling) stays put. A skipped frame shows up as a gap in the ids.
+            img = np.full((8, 8, 3), 128, np.uint8)
+            img[0, 0, 0] = np.uint8(128 + i)
+            img[0, 1, 0] = np.uint8(128 - i)
+            g.generate(_req(img, i))
             time.sleep(0.01)
         _wait(lambda: len(pipe.chunks) == 3)
-        firsts = [int(c[:, 0, 0, 0].tolist()[0]) for c in pipe.chunks]
+        firsts = [int(c[0, 0, 0, 0]) - 128 for c in pipe.chunks]
         assert [c.shape[0] for c in pipe.chunks] == [3, 2, 2]
-        assert firsts == [0, 30, 50]  # no frame skipped between chunks
+        assert firsts == [0, 3, 5]  # no frame skipped between chunks
     finally:
         g.close()
 

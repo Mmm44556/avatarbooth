@@ -35,6 +35,64 @@ from avb.gen.passthrough import grade
 Upscaler = Callable[[np.ndarray, int, int], np.ndarray]
 
 
+def _erode_mask(mask: np.ndarray, px: int = 2) -> np.ndarray:
+    """Pull the cut inward so the generated outline does not leave a bright rim."""
+    if px <= 0 or float(mask.max()) == 0.0:
+        return mask
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (px * 2 + 1, px * 2 + 1))
+    return cv2.erode(mask, k)
+
+
+def _match_light(gen: np.ndarray, camera: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Move the generated body's average color a step toward the camera light.
+
+    The jersey stays the generated color; only the lighting bias follows the room.
+    """
+    m = mask > 0.5
+    if int(m.sum()) < 32 or camera.shape[:2] != gen.shape[:2]:
+        return gen
+    delta = camera[m].astype(np.float32).mean(axis=0) - gen[m].astype(np.float32).mean(axis=0)
+    out = gen.astype(np.float32)
+    out[m] += 0.15 * delta
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _prepare_person(
+    gen: np.ndarray,
+    mask: np.ndarray,
+    camera: np.ndarray | None,
+    keep: np.ndarray | None,
+    comp: Compositor,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Face and hair stay the camera. A still jersey blends a little with the previous one."""
+    # person_on_plate keeps the mask edge where the theme's feather is measured.
+    # The inward pull is for the live camera cut, where a generated outline leaves a rim.
+    if comp.theme is not None and comp.theme.mode == "person_on_camera":
+        mask = _erode_mask(mask)
+    if keep is not None:
+        if keep.shape[:2] != mask.shape[:2]:
+            keep = cv2.resize(keep, (mask.shape[1], mask.shape[0]), interpolation=cv2.INTER_LINEAR)
+        # same unmirrored coordinates as gen and mask; person_layer flips them together
+        mask = mask * (1.0 - np.clip(keep, 0.0, 1.0))
+    if camera is not None and comp.theme is not None and comp.theme.mode == "person_on_camera":
+        gen = _match_light(gen, camera, mask)
+        if (
+            comp._jersey_prev is not None
+            and comp._cam_prev is not None
+            and comp._jersey_prev.shape == gen.shape
+            and comp._cam_prev.shape == camera.shape
+        ):
+            mot = float(np.abs(camera.astype(np.int16) - comp._cam_prev.astype(np.int16)).mean())
+            if mot < 6.0:
+                body = mask > 0.4
+                mixed = gen.astype(np.float32) * 0.65 + comp._jersey_prev.astype(np.float32) * 0.35
+                gen = gen.copy()
+                gen[body] = np.clip(mixed, 0, 255).astype(np.uint8)[body]
+        comp._cam_prev = camera
+        comp._jersey_prev = gen
+    return gen, mask
+
+
 def default_upscale(img: np.ndarray, w: int, h: int) -> np.ndarray:
     if img.shape[1] == w and img.shape[0] == h:
         return img
@@ -132,6 +190,8 @@ class Compositor:
         # was made from (the empty-scene plate stays the same object for many frames)
         self._bg_src: np.ndarray | None = None
         self._bg: np.ndarray | None = None
+        self._jersey_prev: np.ndarray | None = None
+        self._cam_prev: np.ndarray | None = None
 
     def set_theme(self, theme: Theme) -> None:
         """Cache the theme's assets at output resolution (once per theme switch)."""
@@ -155,6 +215,7 @@ class Compositor:
             self._overlay_rgb = self._overlay_a = None
             self._overlay_rows = []
         self._empty = None
+        self._jersey_prev = self._cam_prev = None
 
     def compose_empty(self) -> np.ndarray:
         """The theme without anyone in it (idle screen): plate (or black) + overlay.
@@ -212,12 +273,19 @@ class Compositor:
         return img, alpha
 
     def compose(
-        self, gen: np.ndarray, mask: np.ndarray, camera: np.ndarray | None = None
+        self,
+        gen: np.ndarray,
+        mask: np.ndarray,
+        camera: np.ndarray | None = None,
+        keep: np.ndarray | None = None,
     ) -> np.ndarray:
         """(out_h, out_w, 3) uint8 RGB output frame.
 
         ``camera``: the camera crop the generation came from (generation resolution);
-        the background of ``person_on_camera`` themes."""
+        the background of ``person_on_camera`` themes. ``keep``: face and hair (1 = show
+        the camera there, so the generator only supplies the body)."""
+        if not self._full_gen_frame():
+            gen, mask = _prepare_person(gen, mask, camera, keep, self)
         img, alpha = self.person_layer(gen, mask)
         w, h = self.out_w, self.out_h
         assert self.theme is not None

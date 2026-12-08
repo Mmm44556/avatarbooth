@@ -236,6 +236,22 @@ def test_person_on_camera_keeps_the_real_background() -> None:
         c.compose(gen, mask)
 
 
+def test_face_keep_shows_the_camera_and_the_body_stays_generated() -> None:
+    """Face and hair (keep = 1) are the camera. The rest of the person is generated."""
+    theme = _theme("person_on_camera", feather=0)
+    c = Compositor(OW, OH, mirror=False)
+    c.set_theme(theme)
+    gh, gw = OH // 4, OW // 4
+    gen = np.full((gh, gw, 3), 250, np.uint8)
+    cam = np.full((gh, gw, 3), 40, np.uint8)
+    mask = np.ones((gh, gw), np.float32)
+    keep = np.zeros((gh, gw), np.float32)
+    keep[gh // 2 - 4 : gh // 2 + 4, gw // 2 - 4 : gw // 2 + 4] = 1.0
+    out = c.compose(gen, mask, camera=cam, keep=keep)
+    assert out[OH // 2, OW // 2].max() < 60  # face: camera
+    assert out[OH // 3, OW // 2].min() > 180  # body, away from the eroded edge: generated
+
+
 def test_roi_upscale_matches_full_upscale_then_crop() -> None:
     """T-90: the person layer computed only around the people equals the full upscale."""
     from avb.booth.upscale import Upscaler, upscale_roi

@@ -1,7 +1,7 @@
 # Fictional team. Images drawn by tools/make_demo_themes.py.
 name = "Jade Tide FC"
 description = "Sunny afternoon. Visitor restyled into a teal kit."
-mode = "full_frame"  # whole generated frame, so V2 temporal continuity stays visible
+mode = "person_on_camera"  # generated body over the camera; face and hair stay the lens
 
 [generation]
 prompt = "the same person, photorealistic, detailed face, natural skin, wearing a plain teal and white football jersey, soft natural light, cinematic"
