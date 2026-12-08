@@ -347,9 +347,11 @@ def test_mask_and_background_come_from_the_generated_frame(
     assert [cams[id(c)] for _m, c in used] == gen.returned
 
 
-def test_cutout_uses_generated_outline_and_empty_scene(tmp_path: Path, synthetic_dir: Path) -> None:
-    """No "bubble person": the mask follows the person the model drew, and the background
-    is the camera with nobody in it (so the real person cannot show around the edges)."""
+def test_cutout_uses_generated_outline_on_the_live_camera(
+    tmp_path: Path, synthetic_dir: Path
+) -> None:
+    """The mask follows the person the model drew. The background is that frame's camera
+    image, so the scene keeps moving instead of freezing on an empty-scene snapshot."""
 
     class GenSeg:
         def __init__(self) -> None:
@@ -368,18 +370,30 @@ def test_cutout_uses_generated_outline_and_empty_scene(tmp_path: Path, synthetic
     seg = GenSeg()
     app.gen_segmenter = seg
     used: list[tuple[np.ndarray, np.ndarray]] = []
+    conds: list = []
     real = app.compositor.compose
+    real_cond = app.conditioner
+
+    class CondSpy:
+        def __getattr__(self, name: str):
+            return getattr(real_cond, name)
+
+        def __call__(self, rgb, vis):
+            c = real_cond(rgb, vis)
+            conds.append(c)
+            return c
 
     def spy(gen, mask, camera=None):
         used.append((mask, camera))
         return real(gen, mask, camera=camera)
 
+    app.conditioner = CondSpy()  # type: ignore[assignment]
     app.compositor.compose = spy  # type: ignore[method-assign]
     app.run()
     app.close()
     assert app.theme is not None and app.theme.mode == "person_on_camera"
-    assert used and seg.calls == len(used)
+    assert app._clean_plate is None
+    assert used and seg.calls == len(used) and len(conds) == len(used)
     assert all(m[15, 15] == 1.0 and m[0, 0] == 0.0 for m, _c in used)  # generated outline
-    plate = app._clean_plate
-    assert plate is not None  # enter_exit starts with an empty scene
-    assert any(c is plate for _m, c in used)
+    assert [id(c) for _m, c in used] == [id(cond.image) for cond in conds]
+    assert len({c.tobytes() for _m, c in used}) > 1  # the lens frame changes as people move

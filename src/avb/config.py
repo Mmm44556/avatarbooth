@@ -81,11 +81,11 @@ class CutoutConfig:
     # generated background where the model drew the person smaller than the camera
     # mask); "camera": the camera person mask
     mask: str = "generated"
-    # person_on_camera: background = the camera with nobody in it, captured while the
-    # scene is empty (memory only, never stored), so the real person cannot show around
-    # the generated one. Falls back to the live camera until one exists.
-    clean_plate: bool = True
-    plate_every: int = 15  # refresh the empty-scene plate every n empty frames
+    # person_on_camera background is the camera frame the generation came from, so the
+    # scene keeps moving with the lens. clean_plate freezes an empty-scene snapshot
+    # instead (memory only); leave it off unless that frozen plate is wanted.
+    clean_plate: bool = False
+    plate_every: int = 15  # when clean_plate is on: refresh every n empty frames
 
 
 @dataclass
