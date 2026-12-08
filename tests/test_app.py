@@ -367,6 +367,9 @@ def test_cutout_uses_generated_outline_on_the_live_camera(
             pass
 
     app, _log = _app(tmp_path, synthetic_dir, "enter_exit", **{"conditioning.follow_people": "off"})
+    assert app.theme is not None
+    app.theme.mode = "person_on_camera"  # demo themes are full_frame; this checks the cutout
+    app.compositor.set_theme(app.theme)
     seg = GenSeg()
     app.gen_segmenter = seg
     used: list[tuple[np.ndarray, np.ndarray]] = []

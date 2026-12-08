@@ -12,6 +12,11 @@
 
 ---
 
+## 2026-12-08  T-35.b V2 對齊官方連續播出  [~]
+- 做了什麼：`gen.v2_pace` 預設改 `true`（一個 chunk 的幀按順序播完）。`gen.v2_refresh_changed` 預設改 `0`（轉頭不再把 KV cache 清掉）。三個示範主題改 `full_frame`，畫面上是整張生成圖，用來對照官方範例。`person_on_camera` 仍可用，把 `theme.toml` 的 `mode` 改回去即可。
+- 量測數字：Mac 單元測試。現場連續感待 NVIDIA 主機目視。
+- 下一輪注意事項：Windows 的 `config.toml` 若寫死了 `v2_pace` 或 `v2_refresh_changed`，會蓋過這次預設，要改掉或刪掉那兩行再重開。`start_idx` 仍固定 0，動作感知的 noise schedule 還沒接上。
+
 ## 2026-12-08  T-35.b 背景改回真實鏡頭  [~]
 - 做了什麼：`cutout.clean_plate` 預設改回 `false`。`person_on_camera` 只把生成的人貼上，背景是同一個 `frame_id` 的相機畫面，人移動、光線變化會跟著鏡頭。空場景快照仍可用 `clean_plate = true` 打開。遮罩仍預設切生成畫面（`mask = "generated"`）。
 - 量測數字：Mac 單元測試。CUDA／實機待看背景是否跟著人走。

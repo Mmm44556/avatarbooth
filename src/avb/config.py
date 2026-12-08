@@ -130,12 +130,14 @@ class GenConfig:
     v2_stall_s: float = 3.0  # chunks fed but no output this long -> error + stream reset
     # V2 keeps its first frames as permanent attention sinks; re-prepare once the scene has
     # left them (fraction of changed pixels, 0 = never) so old content stops ghosting in
-    v2_refresh_changed: float = 0.25
+    # 0: never rebuild mid-visit. A head turn used to look like a new scene and wipe the
+    # KV cache (the face jumped). Set above 0 only to clear a sink that is ghosting.
+    v2_refresh_changed: float = 0.0
     v2_refresh_min_s: float = 4.0
     v2_oom_retry_s: float = 30.0  # out of GPU memory: report it, retry after this long
-    # true: spread each chunk's frames evenly until the next chunk (smoother, up to one
-    # chunk later); false: show a decode at once (A/B pending, D-36)
-    v2_pace: bool = False
+    # true: play each chunk's frames in order until the next chunk (the official v2v
+    # playback; up to one chunk later). false: show a new decode at once and drop the rest.
+    v2_pace: bool = True
     # Booth shortcuts for video restyle (V2): no segmentation, ControlNet maps, or DIS.
     # Also auto-on when generator or server.generator is streamdiffusionv2.
     restyle_path: bool = False

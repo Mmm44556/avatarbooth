@@ -282,7 +282,7 @@ InsightFace 的程式碼是 MIT，但預訓練權重限非商用研究；IP-Adap
 ## D-34 StreamDiffusionV2 原型後端（T-35.b）
 人工要求先把「整段即時重畫」做起來，商用授權暫擱。因此 T-35.b 解除 BLOCKED，**僅限內部原型**，正式販售前仍要法務對 D-22 的 CausVid CC-BY-NC-SA 疑慮拍板。
 - **後端**：`avb --generator streamdiffusionv2`。逐幀進、chunk 出（V2 一次處理 `4 * num_frame_per_block` 幀）；不夠一個 chunk 時沿用上一張解碼結果。
-- **播出（現況）**：GPU 執行緒消化 chunk，`generate()` 不阻塞，沒有播放緩衝：新解碼立即顯示，上一個 chunk 沒播完的幀丟掉。相機幀依 PTS 以 min(`v2_fps`, 實測 GPU 速率) 等間隔取樣。舊的 `gen.v2_delay_s`（秒級播放緩衝）已移除，設定檔仍有此鍵時啟動會提示刪除。可選 `gen.v2_pace`（D-36，預設關）在一個 chunk 內平均分配幀。
+- **播出（現況）**：GPU 執行緒消化 chunk，`generate()` 不阻塞。`gen.v2_pace` 預設開：一個 chunk 的幀按順序播完，最多晚一個 chunk；設 `false` 則新解碼立即顯示、沒播完的幀丟掉。相機幀依 PTS 以 min(`v2_fps`, 實測 GPU 速率) 等間隔取樣。舊的 `gen.v2_delay_s`（秒級播放緩衝）已移除，設定檔仍有此鍵時啟動會提示刪除。`gen.v2_refresh_changed` 預設 0：訪客在場時不因轉頭重建串流。
 - **不包相似度過濾**：跳幀會弄亂 KV cache。
 - **不進 `uv.lock`**：與 SD1.5 StreamDiffusion 的 numpy / diffusers 版本衝突。生成程序獨立安裝（`docs/CUDA_SETUP.md`）。
 - **Pose ControlNet 不送進 V2**：模型是影片 v2v，只吃鏡頭畫面和 prompt。主題切換 = `prepare(prompt)`。
