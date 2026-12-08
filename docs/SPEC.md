@@ -176,7 +176,7 @@ background_landscape.png / overlay_landscape.png  # 選用：橫式輸出（disp
 ```
 - 兩種合成模式（主題設定）：
   - `full_frame`：整張畫面都由生成模型產生（背景也是生成的）。
-  - `person_on_camera`：只取生成結果中的人像，合成到**生成來源那一幀的相機畫面**上（背景是現實）。示範主題用此模式。
+  - `person_on_camera`：只取生成結果中的人像，合成到**生成來源那一幀的相機畫面**上（背景是現實，跟著鏡頭動）。示範主題用此模式。`cutout.clean_plate` 預設關閉；打開才會改用沒人時凍結的空場景。
   - `person_on_plate`：只取生成結果中的人像（用 `person_mask` 對應到生成座標），合成到 `background.png` 上；背景穩定、不閃爍。**預設此模式**。
 - 生成外觀：一律鏡頭 restyle（D-35）。img2img 起點是鏡頭畫面；主題只提供 prompt 與 strength。`generation.appearance = "character"` 已撤回，載入時會失敗。
 - 遮罩羽化、邊緣光（rim light）調整、整體調色（LUT 或簡單曲線），讓人和背景融合。

@@ -496,10 +496,10 @@ class BoothApp:
                     prob, (gen.shape[1], gen.shape[0]), interpolation=cv2.INTER_LINEAR
                 )
             mask = prob.astype(np.float32)
-        camera = cond.image
+        camera = cond.image  # the lens frame this generation came from
         plate = self._clean_plate
         if mode == "person_on_camera" and plate is not None and plate.shape == camera.shape:
-            camera = plate  # nobody real in it: the real person cannot show at the edges
+            camera = plate  # only when cutout.clean_plate captured an empty scene
         return mask, camera
 
     def _maybe_capture_plate(self, rgb: np.ndarray, vis: VisionResult) -> None:
